@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="An interactive model of a lattice of Buckminster Fuller jitterbugs: fixed rods, sliding vertices, and two families of cells that exchange shapes.">
+<title>The Flower: dynamic jitterbug lattice</title>
+<style>
+:root{
+  --bg:#eceff3; --panel:#fbfcfd; --ink:#17202a; --muted:#5a6776; --line:#d3dae2;
+  --accent:#0d7a69; --accent-ink:#fff; --view:#e6eaef; --chip:#e4ebf0;
+  --warm:#d9732a; --cool:#2f6bc4; --co:#2e9e62;
+  --f-ui:system-ui,-apple-system,"Segoe UI",sans-serif; --f-mono:ui-monospace,Menlo,Consolas,monospace; --r:10px;
+}
+@media (prefers-color-scheme: dark){ :root{
+  --bg:#0d1115; --panel:#141a20; --ink:#e2e8ee; --muted:#8a97a4; --line:#27313b;
+  --accent:#3cc2a8; --accent-ink:#06211c; --view:#0b0f13; --chip:#1d252d; color-scheme:dark }}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.4 var(--f-ui);padding:12px 16px}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;height:100%}
+.stage{display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:10px;min-width:0;min-height:0}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 14px}
+h1{font-size:17px;font-weight:600;margin:0}
+h1 small{font-weight:400;color:var(--muted);font-size:13px;margin-left:6px}
+.viewport{position:relative;border-radius:var(--r);overflow:hidden;background:var(--view);border:1px solid var(--line);min-height:0}
+.viewport canvas{display:block;width:100%;height:100%;touch-action:none}
+.hud{position:absolute;top:10px;left:10px;font:12px/1.55 var(--f-mono);background:color-mix(in srgb,var(--panel) 85%,transparent);
+  border:1px solid var(--line);border-radius:8px;padding:6px 9px;pointer-events:none;max-width:calc(100% - 20px)}
+.hud .dim{color:var(--muted)}
+.legend{position:absolute;bottom:10px;left:10px;display:flex;gap:12px;font-size:12px;color:var(--muted);
+  background:color-mix(in srgb,var(--panel) 85%,transparent);border:1px solid var(--line);border-radius:8px;padding:5px 9px}
+.sw{display:inline-block;width:11px;height:11px;border-radius:2px;vertical-align:-1px;margin-right:4px}
+.transport{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:8px 10px}
+button{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;min-height:36px;padding:0 12px;cursor:pointer}
+button:hover{background:var(--chip)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);min-width:72px}
+.scrub{flex:1 1 260px;display:flex;align-items:center;gap:10px;min-width:0}
+.scrub input{flex:1;min-width:0}
+.mono{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+input[type=range]{accent-color:var(--accent);height:26px;cursor:pointer}
+aside{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);overflow:auto;min-height:0}
+details{border-bottom:1px solid var(--line);padding:2px 14px 12px}
+details:last-of-type{border-bottom:0}
+summary{cursor:pointer;font-weight:600;font-size:13px;padding:10px 0 6px}
+.row{display:grid;grid-template-columns:6.2em minmax(0,1fr) 4.2em;align-items:center;gap:8px;margin:3px 0}
+.row label{color:var(--muted);font-size:12px}
+.row output{font:12px var(--f-mono);text-align:right}
+.chk{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:13px;cursor:pointer}
+.chk input{accent-color:var(--accent);width:16px;height:16px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.chips button{min-height:30px;font-size:12px;padding:0 9px}
+.chips button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+p.note{font-size:12.5px;color:var(--muted);margin:6px 0}
+select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 6px}
+@media (max-width:820px){ .app{grid-template-columns:1fr;height:auto} .viewport{height:62vh} aside{max-height:none} }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="stage">
+    <header>
+      <h1>The Flower <small>dynamic jitterbug lattice: fixed rods, sliding beads, two jitterbugs exchanging places</small></h1>
+    </header>
+    <div class="viewport" id="vp">
+      <div class="hud" id="hud"></div>
+      <div class="legend"><span><span class="sw" style="background:var(--warm)"></span>turns + about its outward normal</span><span><span class="sw" style="background:var(--cool)"></span>turns &minus;</span><span><span class="sw" style="background:var(--co)"></span>co-jitterbug</span></div>
+    </div>
+    <div class="transport">
+      <button class="primary" id="play">Play</button><button id="reset" title="Fit the block in view">Fit</button>
+      <div class="scrub"><span class="mono" style="color:var(--muted)">u</span><input type="range" id="u" min="0" max="0.5" step="0.001" value="0.25"><span class="mono" id="uval">0.250</span></div>
+      <div class="chips" id="phases"></div>
+    </div>
+  </div>
+  <aside>
+    <details open id="about">
+      <summary>What you are looking at</summary>
+      <p class="note">Buckminster Fuller's <em>jitterbug</em> (<em>Synergetics</em>, 1975) is eight rigid triangles joined at their corners. Twisting them opens an octahedron into a cuboctahedron, passing through an icosahedron on the way. Here jitterbugs fill space in a cubic lattice, and neighbours share their corners.</p>
+      <p class="note">Every corner slides along one of three families of straight <strong>rods</strong> (red, blue, yellow). Drawn with the cell scaled to a fixed size, the rods never move: only the corners (the <strong>beads</strong>) slide along them, by an offset <em>u</em> from each face centre. The eight triangles around each cube corner form a second jitterbug, which closes while the centre ones open, so the two families of cells exchange shapes.</p>
+      <p class="note">Each triangle turns about its own axis by the phase angle <em>t</em>, orange ones one way and blue ones the other, so in this symmetric view the turns cancel. <strong>Ride a triangle</strong> holds one still and lets you see the twist.</p>
+      <p class="note"><strong>Controls.</strong> Drag to orbit, scroll to zoom. <strong>Play</strong> or the <em>u</em> slider runs the motion; the chips jump to the named shapes (octahedron, &ldquo;dodecahedral&rdquo;, truncated octahedral, icosahedron, cuboctahedron). <strong>Inside</strong> picks a focus cell and a cut plane. <strong>Three degrees of freedom</strong> lets each rod family slide on its own. <strong>Mode viewer</strong> computes every way a block of cells can flex with the triangles kept rigid, and animates or follows each one.</p>
+      <p class="note">A Mathematica package and notebook with the same model accompany this page.</p>
+    </details>
+    <details>
+      <summary>View</summary>
+      <label class="chk"><input type="checkbox" id="trueSize"> True size (edge &radic;6): the rods move apart</label>
+      <label class="chk"><input type="checkbox" id="ride"> Ride a triangle: hold the focus triangle still</label>
+      <p class="note">In the unit-cell view the rods stand still and only the beads move. Riding a triangle shows Fuller's twist: the whole lattice turns about the held face as it folds.</p>
+      <div class="row"><label>Cells / side</label><input type="range" id="n" min="1" max="4" step="1" value="2"><output id="nval">2</output></div>
+      <div class="row"><label>Speed</label><input type="range" id="speed" min="0.1" max="2" step="0.1" value="0.6"><output id="speedval">0.6</output></div>
+    </details>
+    <details open>
+      <summary>Layers</summary>
+      <label class="chk"><input type="checkbox" id="showTri" checked> Triangles (coloured by spin sense)</label>
+      <label class="chk"><input type="checkbox" id="showSpokes" checked> Spin markers (centroid to vertex)</label>
+      <label class="chk"><input type="checkbox" id="showRods" checked> Rods</label>
+      <label class="chk"><input type="checkbox" id="showBeads" checked> Beads (vertices)</label>
+      <label class="chk"><input type="checkbox" id="showCo"> Co-jitterbug at the focus cell's +++ corner</label>
+      <label class="chk"><input type="checkbox" id="showPaths"> Vertex paths of the focus cell</label>
+      <div class="row"><label>Others' opacity</label><input type="range" id="ghost" min="0" max="1" step="0.05" value="0.55"><output id="ghostval">0.55</output></div>
+    </details>
+    <details open>
+      <summary>Inside</summary>
+      <div class="row"><label>Focus cell</label><select id="focus"></select><output></output></div>
+      <div class="row"><label>Cut plane</label><select id="cutAxis"><option value="none">none</option><option value="x">x</option><option value="y">y</option><option value="z">z</option><option value="d">x+y+z</option></select><output></output></div>
+      <div class="row"><label>Cut at</label><input type="range" id="cut" min="0" max="1" step="0.01" value="0.6"><output id="cutval">0.60</output></div>
+      <p class="note">The cut keeps the near side of the plane. Move it through the block to watch interior cells; the focus cell stays opaque.</p>
+    </details>
+    <details id="p7">
+      <summary>Mode viewer: degrees of freedom</summary>
+      <p class="note">Rigidity analysis of the block on screen: triangles rigid, ball joints at shared vertices. The three uniform modes are the finite family; the others are infinitesimal until followed.</p>
+      <div class="chips"><button id="analyse">Analyse block</button><button id="modeOff">Back to the motion</button></div>
+      <div class="row"><label>Mode</label><select id="modeSel"></select><output></output></div>
+      <div class="row"><label>Amplitude</label><input type="range" id="amp" min="0" max="1" step="0.01" value="0.35"><output id="ampval">0.35</output></div>
+      <div class="chips"><button id="modeAnim" aria-pressed="true">Animate (linear)</button><button id="modeFollow" aria-pressed="false">Follow (keep edges rigid)</button><button id="modeRev">Reverse</button><button id="modeRestart">Restart</button></div>
+      <p class="note" id="modeInfo">Not analysed yet.</p>
+    </details>
+    <details>
+      <summary>Three degrees of freedom</summary>
+      <label class="chk"><input type="checkbox" id="free"> Let each rod family slide on its own</label>
+      <p class="note">With identical cells the periodic lattice has exactly three mechanisms, one bead offset per rod direction, and the cell becomes a box a<sub>1</sub>&times;a<sub>2</sub>&times;a<sub>3</sub>. The cubic jitterbug is the diagonal.</p>
+      <div class="row"><label>u on x-rods</label><input type="range" id="ux" min="0" max="0.5" step="0.001" value="0.15"><output id="uxval"></output></div>
+      <div class="row"><label>u on y-rods</label><input type="range" id="uy" min="0" max="0.5" step="0.001" value="0.25"><output id="uyval"></output></div>
+      <div class="row"><label>u on z-rods</label><input type="range" id="uz" min="0" max="0.5" step="0.001" value="0.35"><output id="uzval"></output></div>
+    </details>
+  </aside>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+
+<script>
+// test hook: ?shot renders once without the animation loop and records errors in <body data-errors>
+window.__errors = []; addEventListener('error', e => { window.__errors.push(String(e.message)); document.body.dataset.errors = window.__errors.join(' | '); });
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// CORE-BEGIN  (pure geometry; no DOM, no three.js; tested in node)
+const S3 = Math.sqrt(3), EDGE2 = 6, PHI = (1 + Math.sqrt(5)) / 2;
+// Faces as in FlowerLattice.wl (1-based there)
+const FACES = [[1,8,9],[1,12,7],[2,9,5],[2,6,12],[3,5,10],[3,11,6],[4,10,8],[4,7,11]].map(f => f.map(i => i - 1));
+// General cell: box a = [a1,a2,a3], bead offsets p = [px,py,pz] (true units). Cubic jitterbug: a = 2(c+s), p = s-c.
+function cellPts(a, p) {
+  const [a1, a2, a3] = a, [px, py, pz] = p;
+  return [[0,a2/2,-pz],[0,a2/2,pz],[0,-a2/2,pz],[0,-a2/2,-pz],
+          [px,0,a3/2],[-px,0,a3/2],[-px,0,-a3/2],[px,0,-a3/2],
+          [a1/2,py,0],[a1/2,-py,0],[-a1/2,-py,0],[-a1/2,py,0]];
+}
+function edgeSq(a, p) {
+  const [a1, a2, a3] = a, [px, py, pz] = p;
+  return [(a1/2)**2 + (a2/2 - py)**2 + pz**2, (a1/2 - px)**2 + py**2 + (a3/2)**2, px**2 + (a2/2)**2 + (a3/2 - pz)**2];
+}
+const tOfU = u => Math.atan2(1 + 2*u, S3 * (1 - 2*u));             // inverse of u(t) = (s-c)/(2(c+s))
+const cubicCell = u => { const t = tOfU(u), c = Math.cos(t), s = S3*Math.sin(t); return { t, a: [2*(c+s),2*(c+s),2*(c+s)], p: [s-c,s-c,s-c] }; };
+// Given unit bead offsets (u_i = p_i / a_i), find the true box with all edges sqrt 6 (Newton on 3 equations).
+function solveFree(uu) {
+  let a = cubicCell((uu[0]+uu[1]+uu[2])/3).a.slice();
+  for (let it = 0; it < 60; it++) {
+    const p = a.map((ai, i) => uu[i] * ai);
+    const F = edgeSq(a, p).map(x => x - EDGE2);
+    if (Math.max(...F.map(Math.abs)) < 1e-12) break;
+    const J = [0,1,2].map(r => [0,1,2].map(c => { const h = 1e-7; const b = a.slice(); b[c] += h;
+      const q = b.map((bi, i) => uu[i] * bi); return (edgeSq(b, q)[r] - EDGE2 - F[r]) / h; }));
+    const d = solve3(J, F.map(x => -x)); a = a.map((ai, i) => ai + d[i]);
+  }
+  const p = a.map((ai, i) => uu[i] * ai);
+  const ok = a.every(x => x > 0 && isFinite(x)) && Math.max(...edgeSq(a, p).map(x => Math.abs(x - EDGE2))) < 1e-8;
+  return { a, p, ok };
+}
+function solve3(M, b) {
+  const det = m => m[0][0]*(m[1][1]*m[2][2]-m[1][2]*m[2][1]) - m[0][1]*(m[1][0]*m[2][2]-m[1][2]*m[2][0]) + m[0][2]*(m[1][0]*m[2][1]-m[1][1]*m[2][0]);
+  const D = det(M);
+  return [0,1,2].map(k => det(M.map((row, r) => row.map((x, c) => c === k ? b[r] : x))) / D);
+}
+// Sign of the octant a face points into = its spin sense about the outward normal.
+const FACE_SENSE = FACES.map(f => { const v = cellPts([2,2,2],[0.3,0.3,0.3]); const m = [0,1,2].map(k => f.reduce((s, i) => s + v[i][k], 0));
+  return { sense: Math.sign(m[0]*m[1]*m[2]), oct: m.map(Math.sign) }; });
+const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]], add = (a, b) => [a[0]+b[0], a[1]+b[1], a[2]+b[2]];
+const dist = (a, b) => Math.hypot(...sub(a, b));
+function phaseName(u) {
+  const named = [[0,'octahedron'],[1/(2*PHI*PHI),'"dodecahedral" (co: icosahedron)'],[0.25,'truncated-octahedral (A15)'],[1/(2*PHI),'icosahedron'],[0.5,'cuboctahedron']];
+  for (const [v, n] of named) if (Math.abs(u - v) < 0.004) return n;
+  return '';
+}
+// CORE-END
+
+// MODES-BEGIN  (mode viewer: rigidity analysis and continuation; pure, tested in node)
+// A block of n^3 cells as a bar-and-joint framework: joints = distinct vertices, bars = triangle edges.
+function blockTriangles(g, cell) {
+  const P = cellPts(g.a, g.p), c = [cell[0]*g.a[0], cell[1]*g.a[1], cell[2]*g.a[2]];
+  return FACES.map((f, fi) => ({ fi, sense: FACE_SENSE[fi].sense, vi: f, v: f.map(i => add(P[i], c)) }));
+}
+function buildBlock(g, n) {
+  const key = x => x.map(z => (Math.abs(z) < 5e-7 ? 0 : z).toFixed(6)).join(',');
+  const idx = new Map(), origin = [], tris = [], barSet = new Map();
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++)
+    for (const t of blockTriangles(g, [i, j, k])) {
+      const ids = t.v.map((x, q) => { const kk = key(x); if (!idx.has(kk)) { idx.set(kk, origin.length); origin.push({ cell: [i, j, k], vi: t.vi[q] }); } return idx.get(kk); });
+      tris.push({ ids, sense: t.sense, cell: [i, j, k], fi: t.fi });
+      for (const [a, b] of [[ids[0], ids[1]], [ids[1], ids[2]], [ids[0], ids[2]]]) { const p = a < b ? [a, b] : [b, a]; barSet.set(p.join(','), p); }
+    }
+  const bars = [...barSet.values()];
+  return { n, origin, tris, bars, J: origin.length, B: bars.length };
+}
+function jointsAt(block, g) {               // positions of the block's joints in configuration g (same joint order)
+  const X = new Float64Array(3 * block.J);
+  block.origin.forEach((o, q) => { const P = cellPts(g.a, g.p)[o.vi]; for (let a = 0; a < 3; a++) X[3*q+a] = P[a] + o.cell[a] * g.a[a]; });
+  return X;
+}
+function barLen2(X, bars) { return bars.map(([i, j]) => { let s = 0; for (let a = 0; a < 3; a++) { const d = X[3*i+a] - X[3*j+a]; s += d*d; } return s; }); }
+function rigidity(X, bars, J) {             // B x 3J, row b: e at joint i, -e at joint j
+  const B = bars.length, R = new Float64Array(B * 3 * J);
+  bars.forEach(([i, j], b) => { for (let a = 0; a < 3; a++) { const e = X[3*i+a] - X[3*j+a]; R[b*3*J + 3*i + a] = e; R[b*3*J + 3*j + a] = -e; } });
+  return R;
+}
+function transposeM(A, m, n) { const T = new Float64Array(m * n); for (let i = 0; i < m; i++) for (let j = 0; j < n; j++) T[j*m + i] = A[i*n + j]; return T; }
+// Null space of an m x n matrix by reduced row echelon form with partial pivoting; returns {rank, basis}.
+function nullSpace(A0, m, n, rtol = 1e-9) {
+  const A = Float64Array.from(A0); let maxAbs = 0; for (const x of A) maxAbs = Math.max(maxAbs, Math.abs(x));
+  const tol = rtol * Math.max(1, maxAbs), pivCols = []; let r = 0;
+  for (let c = 0; c < n && r < m; c++) {
+    let p = r, best = Math.abs(A[r*n + c]);
+    for (let i = r + 1; i < m; i++) { const v = Math.abs(A[i*n + c]); if (v > best) { best = v; p = i; } }
+    if (best <= tol) continue;
+    if (p !== r) for (let j = 0; j < n; j++) { const t = A[r*n+j]; A[r*n+j] = A[p*n+j]; A[p*n+j] = t; }
+    const inv = 1 / A[r*n + c]; for (let j = c; j < n; j++) A[r*n+j] *= inv;
+    for (let i = 0; i < m; i++) if (i !== r) { const f = A[i*n + c]; if (f !== 0) for (let j = c; j < n; j++) A[i*n+j] -= f * A[r*n+j]; }
+    pivCols.push(c); r++;
+  }
+  const isPiv = new Uint8Array(n); pivCols.forEach(c => isPiv[c] = 1);
+  const basis = [];
+  for (let f = 0; f < n; f++) if (!isPiv[f]) {
+    const v = new Float64Array(n); v[f] = 1;
+    pivCols.forEach((c, row) => { v[c] = -A[row*n + f]; });
+    basis.push(v);
+  }
+  return { rank: r, basis };
+}
+const vdot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i]*b[i]; return s; };
+const vnorm = a => Math.sqrt(vdot(a, a));
+function orthonormalise(vs, against = [], tol = 1e-8) {
+  const out = [];
+  for (const v0 of vs) {
+    const v = Float64Array.from(v0), n0 = vnorm(v);
+    for (let pass = 0; pass < 2; pass++) for (const w of [...against, ...out]) { const c = vdot(v, w); for (let i = 0; i < v.length; i++) v[i] -= c * w[i]; }
+    const nv = vnorm(v); if (nv > tol * Math.max(1, n0)) { for (let i = 0; i < v.length; i++) v[i] /= nv; out.push(v); }
+  }
+  return out;
+}
+function rigidMotions(X) {
+  const J = X.length / 3, vs = [];
+  for (let a = 0; a < 3; a++) { const v = new Float64Array(3*J); for (let q = 0; q < J; q++) v[3*q+a] = 1; vs.push(v); }
+  for (let a = 0; a < 3; a++) { const v = new Float64Array(3*J), w = [0,0,0]; w[a] = 1;
+    for (let q = 0; q < J; q++) { const x = [X[3*q], X[3*q+1], X[3*q+2]];
+      v[3*q] = w[1]*x[2] - w[2]*x[1]; v[3*q+1] = w[2]*x[0] - w[0]*x[2]; v[3*q+2] = w[0]*x[1] - w[1]*x[0]; } vs.push(v); }
+  return orthonormalise(vs);
+}
+function matVec(R, m, n, v) { const out = new Float64Array(m); for (let i = 0; i < m; i++) { let s = 0; const o = i*n; for (let j = 0; j < n; j++) s += R[o+j] * v[j]; out[i] = s; } return out; }
+// rho_b = |delta_i - delta_j|^2 : the second-order term of bar b's squared length along delta
+function rho(delta, bars) { return bars.map(([i, j]) => { let s = 0; for (let a = 0; a < 3; a++) { const d = delta[3*i+a] - delta[3*j+a]; s += d*d; } return s; }); }
+// Second-order test: delta extends to second order iff rho(delta) is orthogonal to every self-stress.
+function secondOrderScore(delta, bars, stresses) {
+  const r = rho(delta, bars), nr = vnorm(r); if (nr === 0 || stresses.length === 0) return 0;
+  let s = 0; for (const w of stresses) { const c = vdot(w, r); s += c*c; } return Math.sqrt(s) / nr;
+}
+// Analysis of the block at configuration g. Uniform tangents (the 3-parameter family) come first.
+function analyseBlock(g, n) {
+  const block = buildBlock(g, n), X = jointsAt(block, g), J = block.J, B = block.B;
+  const R = rigidity(X, block.bars, J);
+  const ns = nullSpace(R, B, 3*J), st = nullSpace(transposeM(R, B, 3*J), 3*J, B);
+  const rig = rigidMotions(X);
+  // uniform tangents d/du_i of the identical-cell family, then the cubic jitterbug direction = their sum
+  const uu = g.p.map((p, i) => p / g.a[i]), h = 1e-5, tang = [];
+  for (let i = 0; i < 3; i++) {
+    const up = uu.slice(), um = uu.slice(); up[i] += h; um[i] -= h;
+    const gp = solveFree(up), gm = solveFree(um);
+    if (!gp.ok || !gm.ok) continue;
+    const Xp = jointsAt(block, gp), Xm = jointsAt(block, gm), v = new Float64Array(3*J);
+    for (let q = 0; q < 3*J; q++) v[q] = (Xp[q] - Xm[q]) / (2*h); tang.push(v);
+  }
+  const jb = tang.length === 3 ? [tang[0].map((x, q) => x + tang[1][q] + tang[2][q])] : [];
+  const uniform = orthonormalise([...jb, ...tang], rig, 1e-6);
+  const others = orthonormalise(ns.basis, [...rig, ...uniform], 1e-7);
+  const stresses = orthonormalise(st.basis);
+  const modes = [...uniform.map((v, k) => ({ v, label: k === 0 ? 'uniform: jitterbug (cubic)' : `uniform: orthorhombic ${k}`, uniform: true })),
+                 ...others.map((v, k) => ({ v, label: `mode ${k + 1}`, uniform: false }))];
+  for (const md of modes) md.second = secondOrderScore(md.v, block.bars, stresses);
+  return { block, X, R, J, B, rank: ns.rank, mechanisms: 3*J - 6 - ns.rank, selfStresses: B - ns.rank, maxwell: 3*J - 6 - B,
+           modes, stresses, L2: barLen2(X, block.bars) };
+}
+// Predictor-corrector continuation along a mode, keeping every bar length fixed.
+function cholesky(M, n) { const L = Float64Array.from(M);
+  for (let j = 0; j < n; j++) { let d = L[j*n+j]; for (let k = 0; k < j; k++) d -= L[j*n+k]**2; if (d <= 0) return null; d = Math.sqrt(d); L[j*n+j] = d;
+    for (let i = j + 1; i < n; i++) { let s = L[i*n+j]; for (let k = 0; k < j; k++) s -= L[i*n+k]*L[j*n+k]; L[i*n+j] = s / d; }
+    for (let k = j + 1; k < n; k++) L[j*n+k] = 0; }
+  return L; }
+function cholSolve(L, n, b) { const y = Float64Array.from(b);
+  for (let i = 0; i < n; i++) { let s = y[i]; for (let k = 0; k < i; k++) s -= L[i*n+k]*y[k]; y[i] = s / L[i*n+i]; }
+  for (let i = n - 1; i >= 0; i--) { let s = y[i]; for (let k = i + 1; k < n; k++) s -= L[k*n+i]*y[k]; y[i] = s / L[i*n+i]; }
+  return y; }
+function rrT(R, B, n, mu) { const M = new Float64Array(B*B);
+  for (let i = 0; i < B; i++) for (let j = i; j < B; j++) { let s = 0; const oi = i*n, oj = j*n; for (let k = 0; k < n; k++) { const a = R[oi+k]; if (a !== 0) s += a * R[oj+k]; } M[i*B+j] = M[j*B+i] = s; }
+  for (let i = 0; i < B; i++) M[i*B+i] += mu; return M; }
+function makeFollower(an, mode) {
+  return { X: Float64Array.from(an.X), tau: Float64Array.from(mode.v), s: 0, steps: 0, res: 0, keep: 1, minKeep: 1 };
+}
+function followStep(an, f, h) {
+  const bars = an.block.bars, J = an.J, B = an.B, n = 3*J;
+  for (let q = 0; q < n; q++) f.X[q] += h * f.tau[q];                     // predictor
+  let R, L;
+  for (let it = 0; it < 10; it++) {                                        // corrector: minimal-norm Gauss-Newton
+    const r = barLen2(f.X, bars).map((x, b) => x - an.L2[b]);
+    f.res = Math.max(...r.map(Math.abs));
+    R = rigidity(f.X, bars, J); L = cholesky(rrT(R, B, n, 1e-10 * 6), B);
+    if (f.res < 1e-11 || !L) break;
+    const y = cholSolve(L, B, r.map(x => x / 2));
+    for (let q = 0; q < n; q++) { let s = 0; for (let b = 0; b < B; b++) s += R[b*n+q] * y[b]; f.X[q] -= s; }
+  }
+  // project the tangent onto the null space at the new point: tau - R^T (R R^T + mu)^-1 R tau
+  const Rt = matVec(R, B, n, f.tau), y = cholSolve(L, B, Rt), t2 = Float64Array.from(f.tau);
+  for (let q = 0; q < n; q++) { let s = 0; for (let b = 0; b < B; b++) s += R[b*n+q] * y[b]; t2[q] -= s; }
+  f.keep = vnorm(t2); f.minKeep = Math.min(f.minKeep, f.keep);
+  const nt = f.keep || 1; for (let q = 0; q < n; q++) f.tau[q] = t2[q] / nt;
+  f.s += Math.abs(h); f.steps++;
+  return f;
+}
+// MODES-END
+
+// ---------- scene ----------
+const vp = document.getElementById('vp');
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.localClippingEnabled = true;
+vp.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, 1, 0.01, 200);
+camera.position.set(4.2, 3.0, 3.4);
+const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.6));
+const dl = new THREE.DirectionalLight(0xffffff, 1.4); dl.position.set(3, 5, 4); scene.add(dl);
+const world = new THREE.Group(); scene.add(world);
+
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const COL = { warm: new THREE.Color(css('--warm')), cool: new THREE.Color(css('--cool')), co: new THREE.Color(css('--co')),
+  red: new THREE.Color('#c93434'), blue: new THREE.Color('#3651c9'), yellow: new THREE.Color('#d4a915') };
+
+const clipPlane = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
+const mkMat = (opacity, clip) => new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: opacity < 1,
+  opacity, depthWrite: opacity >= 1, roughness: 0.55, metalness: 0.05, clippingPlanes: clip ? [clipPlane] : [], polygonOffset: true, polygonOffsetFactor: 1 });
+const triFocus = new THREE.Mesh(new THREE.BufferGeometry(), mkMat(1, false));
+const triRest = new THREE.Mesh(new THREE.BufferGeometry(), mkMat(0.55, true));
+const triCo = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: COL.co, side: THREE.DoubleSide, transparent: true, opacity: 0.85, roughness: 0.5 }));
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x1b232c, transparent: true, opacity: 0.55, clippingPlanes: [clipPlane] });
+const edges = new THREE.LineSegments(new THREE.BufferGeometry(), edgeMat);
+const spokes = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x0c1014, clippingPlanes: [clipPlane] }));
+const paths = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x0a8f4f, depthTest: false }));
+const beadGeo = new THREE.SphereGeometry(1, 10, 8);
+const beads = new THREE.InstancedMesh(beadGeo, new THREE.MeshStandardMaterial({ color: 0x1d2228, clippingPlanes: [clipPlane] }), 4000);
+const rods = new THREE.Group();
+world.add(triRest, triFocus, triCo, edges, spokes, paths, beads, rods);
+
+// ---------- state ----------
+const $ = id => document.getElementById(id);
+const st = { u: 0.25, playing: false, dir: 1 };
+let lastFree = null;
+function cellGeom() {
+  if ($('free').checked) {
+    const g = solveFree([+$('ux').value, +$('uy').value, +$('uz').value].map(x => Math.min(0.499, x)));
+    if (g.ok) { lastFree = g; st.unreachable = false; return g; }
+    st.unreachable = true; return lastFree || cubicCell(0.25);
+  }
+  st.unreachable = false; return cubicCell(Math.min(st.u, 0.4999));
+}
+function view(g) { // map true coordinates to displayed coordinates
+  if ($('trueSize').checked) return x => x;
+  return x => [x[0] / g.a[0] * 2.4, x[1] / g.a[1] * 2.4, x[2] / g.a[2] * 2.4];  // unit cell shown at side 2.4
+}
+function nCells() { return +$('n').value; }
+function fillFocus() {
+  const n = nCells(), sel = $('focus'), old = sel.value; sel.innerHTML = '';
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) {
+    const o = document.createElement('option'); o.value = `${i},${j},${k}`; o.textContent = `(${i}, ${j}, ${k})`; sel.appendChild(o); }
+  const mid = Math.floor((n - 1) / 2); sel.value = [...sel.options].some(o => o.value === old) ? old : `${mid},${mid},${mid}`;
+}
+function triangles(g, cell) {
+  const P = cellPts(g.a, g.p), c = [cell[0]*g.a[0], cell[1]*g.a[1], cell[2]*g.a[2]];
+  return FACES.map((f, fi) => ({ fi, sense: FACE_SENSE[fi].sense, v: f.map(i => add(P[i], c)) }));
+}
+
+// "Ride a triangle": rigid frame of the focus cell's face 0, reference taken at u = 0.25 in the current mode.
+function triFrame(v) {
+  const c = [0,1,2].map(k => (v[0][k] + v[1][k] + v[2][k]) / 3);
+  const e1 = new THREE.Vector3(...sub(v[0], c)).normalize();
+  const n = new THREE.Vector3(...sub(v[1], v[0])).cross(new THREE.Vector3(...sub(v[2], v[0]))).normalize();
+  const e2 = new THREE.Vector3().crossVectors(n, e1);
+  const m = new THREE.Matrix4().makeBasis(e1, e2, n); m.setPosition(...c); return m;
+}
+
+const ms = { an: null, active: false, kind: 'anim', phase: 0, f: null, dir: 1, g: null };
+function modeJoints() {
+  const an = ms.an, md = an.modes[+$('modeSel').value]; if (!md) return an.X;
+  if (ms.kind === 'follow' && ms.f) return ms.f.X;
+  let mx = 0; for (let q = 0; q < an.J; q++) mx = Math.max(mx, Math.hypot(md.v[3*q], md.v[3*q+1], md.v[3*q+2]));
+  const A = +$('amp').value * Math.sqrt(6) * Math.sin(ms.phase) / (mx || 1), X = Float64Array.from(an.X);
+  for (let q = 0; q < X.length; q++) X[q] += A * md.v[q];
+  return X;
+}
+function rebuild() {
+  if (ms.active) return rebuildModes();
+  const g = cellGeom(), V = view(g), n = nCells();
+  const focus = $('focus').value.split(',').map(Number);
+  const posF = [], colF = [], posR = [], colR = [], edgeP = [], spokeP = [], beadP = new Map();
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) {
+    const isF = i === focus[0] && j === focus[1] && k === focus[2];
+    for (const t of triangles(g, [i, j, k])) {
+      const w = t.v.map(V), col = t.sense > 0 ? COL.warm : COL.cool;
+      (isF ? posF : posR).push(...w.flat()); for (let q = 0; q < 3; q++) (isF ? colF : colR).push(col.r, col.g, col.b);
+      edgeP.push(...w[0], ...w[1], ...w[1], ...w[2], ...w[2], ...w[0]);
+      const cen = [0,1,2].map(q => (w[0][q] + w[1][q] + w[2][q]) / 3); spokeP.push(...cen, ...w[0]);
+      for (const x of w) beadP.set(x.map(z => z.toFixed(5)).join(','), x);
+    }
+  }
+  const set = (mesh, pos, col) => { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    if (col) geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals(); mesh.geometry.dispose(); mesh.geometry = geo; };
+  set(triFocus, posF, colF); set(triRest, posR, colR); set(edges, edgeP); set(spokes, spokeP);
+  triRest.material.opacity = +$('ghost').value; triRest.material.depthWrite = +$('ghost').value >= 1; triRest.material.transparent = +$('ghost').value < 1;
+  triRest.visible = triFocus.visible = $('showTri').checked; edges.visible = $('showTri').checked;
+  spokes.visible = $('showSpokes').checked;
+  // beads
+  const scale = $('trueSize').checked ? 0.045 * Math.sqrt(6) / 2.4 * 2.4 / 1.0 : 0.045;
+  const M = new THREE.Matrix4(); let b = 0;
+  for (const x of beadP.values()) { M.makeScale(scale, scale, scale); M.setPosition(...x); beads.setMatrixAt(b++, M); }
+  beads.count = b; beads.instanceMatrix.needsUpdate = true; beads.visible = $('showBeads').checked;
+  // co-jitterbug: the 8 triangles facing the +++ corner of the focus cell, one from each of the 8 cells around it
+  const coPos = [];
+  for (let fi = 0; fi < 8; fi++) {
+    const o = FACE_SENSE[fi].oct, cell = [0,1,2].map(q => focus[q] + (1 - o[q]) / 2);
+    coPos.push(...triangles(g, cell)[fi].v.map(V).flat());
+  }
+  set(triCo, coPos); triCo.visible = $('showCo').checked;
+  // rods: integer coordinate m (through cell centres), half-integer h + 1/2 (on cell faces)
+  rods.clear(); if ($('showRods').checked) {
+    const r = 0.012 * (($('trueSize').checked) ? g.a[0] / 2.4 * 1.0 : 1);
+    const lo = -0.5, hi = n - 0.5, A = g.a;
+    const rod = (p, q, color) => { const a = new THREE.Vector3(...V(p)), b2 = new THREE.Vector3(...V(q));
+      const len = a.distanceTo(b2); const geo = new THREE.CylinderGeometry(r * 1.6, r * 1.6, len, 8, 1);
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, clippingPlanes: [clipPlane] }));
+      m.position.copy(a).add(b2).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b2.clone().sub(a).normalize()); rods.add(m); };
+    for (let h = -1; h < n; h++) for (let m = 0; m < n; m++) {
+      rod([m*A[0], (h+0.5)*A[1], lo*A[2]], [m*A[0], (h+0.5)*A[1], hi*A[2]], COL.red);      // z-rods
+      rod([lo*A[0], m*A[1], (h+0.5)*A[2]], [hi*A[0], m*A[1], (h+0.5)*A[2]], COL.blue);     // x-rods
+      rod([(h+0.5)*A[0], lo*A[1], m*A[2]], [(h+0.5)*A[0], hi*A[1], m*A[2]], COL.yellow);   // y-rods
+    }
+  }
+  // vertex paths of the focus cell over the whole cubic motion (straight in the unit view, elliptic arcs at true size)
+  const pp = [];
+  if ($('showPaths').checked) {
+    const N = 48; let prev = null;
+    for (let s = 0; s <= N; s++) {
+      const gs = cubicCell(Math.min(0.4999, 0.5 * s / N)), Vs = view(gs);
+      const P = cellPts(gs.a, gs.p).map(x => Vs(add(x, [focus[0]*gs.a[0], focus[1]*gs.a[1], focus[2]*gs.a[2]])));
+      if (prev) P.forEach((x, i) => pp.push(...prev[i], ...x)); prev = P;
+    }
+  }
+  set(paths, pp); paths.visible = $('showPaths').checked;
+  // clipping
+  const ax = $('cutAxis').value, extent = (n * 2.4) * ($('trueSize').checked ? g.a[0] / 2.4 : 1);
+  if (ax === 'none') clipPlane.set(new THREE.Vector3(0, 0, 0), 1);
+  else {
+    const nrm = ax === 'd' ? new THREE.Vector3(-1, -1, -1).normalize() : new THREE.Vector3(ax === 'x' ? -1 : 0, ax === 'y' ? -1 : 0, ax === 'z' ? -1 : 0);
+    const span = ax === 'd' ? extent * S3 : extent, lowest = ax === 'd' ? -0.6 * S3 : -0.6;
+    clipPlane.set(nrm, (lowest * (extent / n)) + (+$('cut').value) * span);
+  }
+  // ride
+  world.matrixAutoUpdate = false; world.matrix.identity();
+  if ($('ride').checked) {
+    const g0 = $('free').checked ? g : cubicCell(0.25), V0 = view(g0);
+    const ref = triFrame(triangles(g0, focus)[2].v.map(V0)), cur = triFrame(triangles(g, focus)[2].v.map(V));
+    world.matrix.copy(ref).multiply(cur.clone().invert());
+  }
+  world.matrixWorldNeedsUpdate = true;
+  hud(g);
+}
+
+
+function rebuildModes() {
+  const an = ms.an, g = ms.g, X = modeJoints(), sc = $('trueSize').checked ? 1 : 2.4 / g.a[0];
+  const focus = $('focus').value.split(',').map(Number);
+  const P = q => [X[3*q]*sc, X[3*q+1]*sc, X[3*q+2]*sc];
+  const posF = [], colF = [], posR = [], colR = [], edgeP = [], spokeP = [];
+  for (const t of an.block.tris) {
+    const isF = t.cell[0] === focus[0] && t.cell[1] === focus[1] && t.cell[2] === focus[2];
+    const w = t.ids.map(P), col = t.sense > 0 ? COL.warm : COL.cool;
+    (isF ? posF : posR).push(...w.flat()); for (let q = 0; q < 3; q++) (isF ? colF : colR).push(col.r, col.g, col.b);
+    edgeP.push(...w[0], ...w[1], ...w[1], ...w[2], ...w[2], ...w[0]);
+    const cen = [0,1,2].map(q => (w[0][q] + w[1][q] + w[2][q]) / 3); spokeP.push(...cen, ...w[0]);
+  }
+  const set = (mesh, pos, col) => { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    if (col) geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals(); mesh.geometry.dispose(); mesh.geometry = geo; };
+  set(triFocus, posF, colF); set(triRest, posR, colR); set(edges, edgeP); set(spokes, spokeP);
+  triRest.material.opacity = +$('ghost').value; triRest.material.transparent = +$('ghost').value < 1; triRest.material.depthWrite = +$('ghost').value >= 1;
+  triRest.visible = triFocus.visible = edges.visible = $('showTri').checked; spokes.visible = $('showSpokes').checked;
+  const M = new THREE.Matrix4(), bs = 0.045 * (sc === 1 ? g.a[0] / 2.4 : 1);
+  for (let q = 0; q < an.J; q++) { M.makeScale(bs, bs, bs); M.setPosition(...P(q)); beads.setMatrixAt(q, M); }
+  beads.count = an.J; beads.instanceMatrix.needsUpdate = true; beads.visible = $('showBeads').checked;
+  triCo.visible = false; paths.visible = false;
+  // rods of the unmoved configuration, so beads leaving their rods are visible
+  rods.clear(); if ($('showRods').checked) {
+    const n = an.block.n, A = g.a.map(x => x * sc), r = 0.012 * (sc === 1 ? g.a[0] / 2.4 : 1), lo = -0.5, hi = n - 0.5;
+    const rod = (p, q, color) => { const a = new THREE.Vector3(...p), b2 = new THREE.Vector3(...q), geo = new THREE.CylinderGeometry(r * 1.6, r * 1.6, a.distanceTo(b2), 8, 1);
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.45, clippingPlanes: [clipPlane] }));
+      m.position.copy(a).add(b2).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b2.clone().sub(a).normalize()); rods.add(m); };
+    for (let h = -1; h < n; h++) for (let m = 0; m < n; m++) {
+      rod([m*A[0], (h+0.5)*A[1], lo*A[2]], [m*A[0], (h+0.5)*A[1], hi*A[2]], COL.red);
+      rod([lo*A[0], m*A[1], (h+0.5)*A[2]], [hi*A[0], m*A[1], (h+0.5)*A[2]], COL.blue);
+      rod([(h+0.5)*A[0], lo*A[1], m*A[2]], [(h+0.5)*A[0], hi*A[1], m*A[2]], COL.yellow);
+    }
+  }
+  world.matrixAutoUpdate = false; world.matrix.identity(); world.matrixWorldNeedsUpdate = true;
+  modeHud();
+}
+function modeHud() {
+  const an = ms.an, md = an.modes[+$('modeSel').value];
+  const second = md ? (md.second < 1e-7 ? 'passes the second-order test' : `blocked at second order (score ${md.second.toExponential(1)})`) : '';
+  const lines = [`block ${an.block.n}&sup3;: ${an.J} joints, ${an.B} bars, rank ${an.rank}`,
+    `mechanisms ${an.mechanisms}   self-stresses ${an.selfStresses}   <span class="dim">Maxwell ${an.maxwell}</span>`,
+    md ? `${md.label}: ${second}` : ''];
+  if (ms.kind === 'follow' && ms.f && ms.f.steps) {
+    const D = ms.f.X.map((x, q) => x - an.X[q]), c = vdot(D, md.v) / (vnorm(D) || 1);
+    lines.push(`followed ${ms.f.s.toFixed(3)} (edge &radic;6 = 2.449)   edge&sup2; error ${ms.f.res.toExponential(1)}   direction kept cos ${Math.abs(c).toFixed(4)}`);
+    lines.push(`<span class="dim">cos &asymp; 1: a rigid path leaves along this mode; cos well below 1: it does not, and the walk slid sideways</span>`);
+  }
+  $('hud').innerHTML = lines.join('<br>');
+  $('modeInfo').textContent = `${an.modes.length} internal modes: ${an.modes.filter(m => m.uniform).length} uniform, ${an.modes.filter(m => m.second < 1e-7).length} pass the second-order test in this basis.`;
+}
+function analyseNow() {
+  const n = nCells(); if (n > 3 && !confirm('A 4^3 block takes several seconds to analyse. Continue?')) return;
+  $('modeInfo').textContent = 'Analysing...';
+  setTimeout(() => {
+    const t0 = performance.now(); ms.g = cellGeom(); ms.an = analyseBlock(ms.g, n);
+    const sel = $('modeSel'); sel.innerHTML = '';
+    ms.an.modes.forEach((m, k) => { const o = document.createElement('option'); o.value = k; o.textContent = m.label + (m.uniform ? '' : (m.second < 1e-7 ? '  (2nd order ok)' : '  (2nd order blocked)')); sel.appendChild(o); });
+    ms.active = true; ms.phase = 0; ms.f = null; st.playing = false; $('play').textContent = 'Play';
+    $('p7').open = true; rebuild(); console.log(`analysis ${(performance.now() - t0).toFixed(0)} ms`);
+  }, 20);
+}
+function setKind(k) { ms.kind = k; ms.f = null; $('modeAnim').setAttribute('aria-pressed', k === 'anim'); $('modeFollow').setAttribute('aria-pressed', k === 'follow'); if (ms.active) rebuild(); }
+$('analyse').onclick = analyseNow;
+$('modeOff').onclick = () => { ms.active = false; sync(); };
+$('modeAnim').onclick = () => setKind('anim');
+$('modeFollow').onclick = () => setKind('follow');
+$('modeRev').onclick = () => { ms.dir = -ms.dir; if (ms.f) for (let q = 0; q < ms.f.tau.length; q++) ms.f.tau[q] = -ms.f.tau[q]; };
+$('modeRestart').onclick = () => { ms.f = null; ms.phase = 0; if (ms.active) rebuild(); };
+$('modeSel').addEventListener('change', () => { ms.f = null; ms.phase = 0; });
+function modeTick(dt) {
+  if (!ms.active) return;
+  if (ms.kind === 'anim') ms.phase += dt * 2.2 * +$('speed').value;
+  else {
+    const md = ms.an.modes[+$('modeSel').value]; if (!md) return;
+    if (!ms.f) { ms.f = makeFollower(ms.an, md); if (ms.dir < 0) for (let q = 0; q < ms.f.tau.length; q++) ms.f.tau[q] = -ms.f.tau[q]; }
+    const cap = +$('amp').value * Math.sqrt(6) * 2;
+    if (ms.f.s < cap) followStep(ms.an, ms.f, 0.02 * +$('speed').value);
+  }
+  rebuild();
+}
+function fitCamera() {
+  const g = cellGeom(), n = nCells(), side = $('trueSize').checked ? Math.max(...g.a) : 2.4;
+  const c = new THREE.Vector3(1, 1, 1).multiplyScalar((n - 1) / 2 * side), R = 0.87 * n * side + 0.5;
+  controls.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(1.0, 0.72, 0.82).normalize().multiplyScalar(R / Math.sin(camera.fov * Math.PI / 360) * 1.05));
+  camera.near = R / 50; camera.far = R * 20; camera.updateProjectionMatrix(); controls.update();
+}
+function hud(g) {
+  const free = $('free').checked, u = st.u, t = tOfU(u);
+  const uu = g.p.map((p, i) => p / g.a[i]);
+  const name = free ? '' : phaseName(u), coName = free ? '' : phaseName(0.5 - u);
+  const lines = free
+    ? [`u = (${uu.map(x => x.toFixed(3)).join(', ')})  per rod family`,
+       `cell a = (${g.a.map(x => x.toFixed(3)).join(', ')})  edges ${edgeSq(g.a, g.p).map(x => Math.sqrt(x).toFixed(4)).join(' ')}`,
+       st.unreachable ? `<span style="color:var(--warm)">no rigid cell for those offsets: showing the last one that exists</span>`
+                      : `<span class="dim">a non-cubic member of the 3-parameter family</span>`]
+    : [`u = ${u.toFixed(3)}   t = ${(t*180/Math.PI).toFixed(1)}&deg; (each triangle's turn about its normal)`,
+       `cell side ${g.a[0].toFixed(3)} (edge &radic;6)   centroid radius 2 sin t = ${(2*Math.sin(t)).toFixed(3)}`,
+       `jitterbug: ${name || '&mdash;'}   <span class="dim">co-jitterbug (u&rarr;&frac12;&minus;u):</span> ${coName || '&mdash;'}`];
+  $('hud').innerHTML = lines.join('<br>');
+}
+
+// ---------- controls ----------
+const PH = [[0,'oct'],[1/(2*PHI*PHI),'dod'],[0.25,'A15'],[1/(2*PHI),'ico'],[0.5,'cubo']];
+for (const [v, lab] of PH) { const b = document.createElement('button'); b.textContent = lab; b.title = phaseName(v);
+  b.onclick = () => { st.u = v; $('u').value = v; sync(); }; $('phases').appendChild(b); }
+function sync() {
+  st.u = +$('u').value; $('uval').textContent = st.u.toFixed(3);
+  for (const id of ['n', 'speed', 'ghost']) $(id + 'val').textContent = $(id).value;
+  $('cutval').textContent = (+$('cut').value).toFixed(2);
+  for (const id of ['ux', 'uy', 'uz']) $(id + 'val').textContent = (+$(id).value).toFixed(3);
+  rebuild();
+}
+const GEOM = new Set(['u', 'n', 'free', 'ux', 'uy', 'uz']);
+document.querySelectorAll('input,select').forEach(el => el.addEventListener('input', () => {
+  if (['modeSel', 'amp'].includes(el.id)) { $('ampval').textContent = (+$('amp').value).toFixed(2); if (ms.active) rebuild(); return; }
+  if (GEOM.has(el.id) && ms.active) { ms.active = false; $('modeInfo').textContent = 'Geometry changed: analyse again.'; }
+  if (el.id === 'n') fillFocus(); sync(); if (el.id === 'n' || el.id === 'trueSize') fitCamera(); }));
+$('reset').onclick = fitCamera;
+$('play').onclick = () => { st.playing = !st.playing; $('play').textContent = st.playing ? 'Pause' : 'Play'; };
+fillFocus();
+
+function resize() { const r = vp.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix(); }
+new ResizeObserver(resize).observe(vp); resize();
+const params = new URLSearchParams(location.search);
+for (const [k, v] of params) { const el = document.getElementById(k); if (!el) continue; if (el.type === 'checkbox') el.checked = v === '1'; else el.value = v; }
+if (params.has('n')) fillFocus();
+let last = performance.now();
+if (params.has('shot')) { setTimeout(() => { sync(); fitCamera();
+  if (params.has('analyse')) { ms.g = cellGeom(); ms.an = analyseBlock(ms.g, nCells()); const sel = $('modeSel');
+    ms.an.modes.forEach((m, k) => { const o = document.createElement('option'); o.value = k; o.textContent = m.label; sel.appendChild(o); });
+    sel.value = params.get('mode') || '0'; ms.active = true; ms.phase = Math.PI / 2;
+    if (params.has('follow')) { setKind('follow'); ms.f = makeFollower(ms.an, ms.an.modes[+sel.value]); for (let k = 0; k < +params.get('follow'); k++) followStep(ms.an, ms.f, 0.02); }
+    $('p7').open = true; rebuild(); document.body.dataset.modes = JSON.stringify({ m: ms.an.mechanisms, s: ms.an.selfStresses, f: ms.f && { s: ms.f.s, res: ms.f.res, keep: ms.f.minKeep } }); } controls.update(); renderer.render(scene, camera);
+  const im = new Image(); im.src = renderer.domElement.toDataURL(); im.style.cssText = 'position:absolute;inset:0;width:100%;height:100%'; vp.appendChild(im);
+  document.body.dataset.ready = '1'; }, 50); }
+else renderer.setAnimationLoop(now => {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  modeTick(dt);
+  if (st.playing && !$('free').checked && !ms.active) {
+    st.u += st.dir * dt * 0.12 * +$('speed').value;
+    if (st.u >= 0.5) { st.u = 0.5; st.dir = -1; } if (st.u <= 0) { st.u = 0; st.dir = 1; }
+    $('u').value = st.u; $('uval').textContent = st.u.toFixed(3); rebuild();
+  }
+  controls.update(); renderer.render(scene, camera);
+});
+sync(); fitCamera();
+window.__flower = { cellPts, edgeSq, solveFree, cubicCell, FACES, FACE_SENSE, st, rebuild, analyseBlock, ms };
+</script>
+</body>
+</html>
