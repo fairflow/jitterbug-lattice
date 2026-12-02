@@ -174,11 +174,11 @@ flSolveCell[p : {_?NumericQ, _?NumericQ, _?NumericQ}, guess_: {3.5, 3.5, 3.5}] :
 
 
 (* ::Subsection:: *)
-(*3.3 Mode analysis (P7): which mechanisms of a block are finite*)
+(*3.3 Mode analysis: which mechanisms of a block are finite*)
 
 
 (* ::Text:: *)
-(*flModes[t, n] gives the internal mechanisms of the n^3 block (rigid motions removed), the self-stresses, and for each mechanism d the second-order score |P rho(d)|/|rho(d)|, where rho_b(d) = |d_i - d_j|^2 and P projects onto the self-stresses. A mechanism extends to second order exactly when its score is 0 (Connelly and Whiteley). With no self-stress, as for n = 1 and n = 2, the configuration is a regular point and all mechanisms are finite: the 2^3 block is an 18-dimensional manifold near the jitterbug configuration. For n = 3 there are 36 self-stresses and the configuration is singular. flFollow walks a mechanism with a predictor-corrector that keeps every bar length fixed; flMechanismsAt counts mechanisms at the point reached. Along such walks from the 3^3 block the count drops from 30 (along one random direction, step 0.01: 25 after distance 0.1, 22 after 0.2 and 0.3, 20 after 0.4), so several branches meet at the jitterbug configuration. The mode viewer of the companion web page is a port of these functions and reproduces these counts.*)
+(*flModes[t, n] gives the internal mechanisms of the n^3 block (rigid motions removed), the self-stresses, and for each mechanism d the second-order score |P rho(d)|/|rho(d)|, where rho_b(d) = |d_i - d_j|^2 and P projects onto the self-stresses. A mechanism extends to second order exactly when its score is 0 (Connelly and Whiteley). With no self-stress, as for n = 1 and n = 2, the configuration is a regular point and all mechanisms are finite: the 2^3 block is an 18-dimensional manifold near the jitterbug configuration. For n = 3 there are 36 self-stresses and the configuration is singular. flFollow walks a mechanism with a predictor-corrector that keeps every bar length fixed; flMechanismsAt counts mechanisms at the point reached. Along such walks from the 3^3 block the count drops well below 30 (one random direction, step 0.01: 16 after distance 0.1, 14 after 0.2 and 0.3, 13 after 0.4; other directions and correctors give between 3 and 25), so several branches meet at the jitterbug configuration. flFollow uses the same CGLS corrector as the page, so a walk takes the same path in both. The mode viewer of the companion web page is a port of these functions and reproduces these counts.*)
 
 
 (* ::Input::Initialization:: *)
@@ -195,62 +195,258 @@ flModes[t_?NumericQ, n_Integer] := Module[{fw = flLatticeFramework[t, n], x, bar
   rho[d_] := With[{dd = Partition[d, 3]}, (#.#) & /@ (dd[[#[[1]]]] - dd[[#[[2]]]] & /@ bars)];
   score[d_] := With[{r = rho[d]}, If[st === {}, 0., Norm[st . r]/Norm[r]]];
   <|"joints" -> x, "bars" -> bars, "mechanisms" -> mech, "selfStresses" -> st, "scores" -> score /@ mech|>];
-flFollow[x0_, bars_, dir_, h_, steps_] := Module[{x = x0, tau = Normalize[dir], L2 = flBarLengths2[x0, bars], R, M, r},
-  Do[x = x + h Partition[tau, 3];
-   Do[r = flBarLengths2[x, bars] - L2; If[Max[Abs[r]] < 10^-12, Break[]];
-     R = N@Normal@flRigidityMatrix[x, bars]; x = x - Partition[LeastSquares[2 R, r], 3], {12}];
-   R = N@Normal@flRigidityMatrix[x, bars];
-   M = tau - Transpose[R] . LeastSquares[Transpose[R], tau]; tau = Normalize[M], {steps}];
-  <|"x" -> x, "barError" -> Max[Abs[flBarLengths2[x, bars] - L2]], "distance" -> Norm[Flatten[x - x0]]|>];
+(* CGLS: minimum-norm least-squares solution of R x = b from x = 0, using only products with R and its transpose.
+   The page uses the same iteration with the same limits, so a walk takes the same path in both. *)
+flCGLS[R_, b_, maxIt_: 2000, tol_: 10^-15] := Module[{x = ConstantArray[0., Length[First[R]]], r = b, s, p, q, gamma, g0, alpha, g1, it = 0},
+  s = r . R; p = s; gamma = s . s; g0 = gamma;
+  While[it < maxIt && gamma > tol^2 Max[g0, 10^-300],
+   q = R . p; If[q . q == 0, Break[]];
+   alpha = gamma/(q . q); x += alpha p; r -= alpha q;
+   s = r . R; g1 = s . s; p = s + (g1/gamma) p; gamma = g1; it++];
+  x];
+flFollow[x0_, bars_, dir_, h_, steps_] := Module[{x = x0, tau = Normalize[dir], L2 = flBarLengths2[x0, bars], R, r, s = 0., keep = 1., minKeep = 1.},
+  Do[x = x + h Partition[tau, 3]; s += Abs[h];
+   Do[r = (flBarLengths2[x, bars] - L2)/2; If[2 Max[Abs[r]] < 10^-11, Break[]];
+     x = x - Partition[flCGLS[N@flRigidityMatrix[x, bars], r], 3], {10}];
+   R = N@flRigidityMatrix[x, bars];
+   tau = tau - flCGLS[R, R . tau]; keep = Norm[tau]; minKeep = Min[minKeep, keep]; tau = tau/keep, {steps}];
+  <|"x" -> x, "barError" -> Max[Abs[flBarLengths2[x, bars] - L2]], "distance" -> s, "displacement" -> Norm[Flatten[x - x0]],
+    "keep" -> keep, "minKeep" -> minKeep|>];
 
 
 (* ::Section:: *)
-(*4 Pictures*)
+(*4 The views of the web page*)
 
 
 (* ::Text:: *)
-(*flLatticeGraphics draws an n x n x n block in unit-cell coordinates (rods fixed) or at true size. Triangles are coloured by spin sense (warm = +, cool = -); "spokes" marks each triangle with a centroid-to-vertex segment so the rotation is visible from frame to frame; "cut" removes cells beyond a plane x + y + z = cut to look inside; "co" highlights one co-jitterbug.*)
+(*This section is the specification of the companion web page (index.html): each function below has a counterpart there with the same meaning, and the defaults match the page's. A configuration is an association g = <|"a" -> {a1, a2, a3}, "p" -> {px, py, pz}|>: the cell is a box a1 x a2 x a3 and the beads on rods parallel to the x-, y- and z-axis sit at offsets +-px, +-py, +-pz from the face centres (section 3.2). The cubic jitterbug at bead offset u is flCubicGeometry[u]; flFreeGeometry[{u1, u2, u3}] gives the identical-cell configuration with unit offsets u_i = p_i/a_i on the three rod families, or Missing["NoRigidCell"] where none exists.*)
 
 
 (* ::Input::Initialization:: *)
-Options[flLatticeGraphics] = {"n" -> 2, "trueSize" -> False, "spokes" -> True, "rods" -> True, "cut" -> None,
-   "co" -> False, "beads" -> True, "faceOpacity" -> 0.85};
-flLatticeGraphics[u_?NumericQ, OptionsPattern[]] := Module[{n = OptionValue["n"], sc, P, cells, tris, warm, cool, rods, keep, spk, co},
-  sc = If[OptionValue["trueSize"], Sqrt[6.]/flUnitEdge[u], 1.];
-  P = N@flUnitPts[u]; warm = RGBColor[0.86, 0.45, 0.16]; cool = RGBColor[0.18, 0.42, 0.78];
-  cells = Flatten[Table[{i, j, k}, {i, 0, n - 1}, {j, 0, n - 1}, {k, 0, n - 1}], 2];
-  keep = If[OptionValue["cut"] === None, cells, Select[cells, Total[#] <= OptionValue["cut"] &]];
-  tris = Flatten[Table[With[{sg = Times @@ Sign[Mean[N@flUnitPts[0.3][[f]]]]}, {sg, (c + #) & /@ P[[f]]}], {c, keep}, {f, flFaces}], 1];
-  rods = If[OptionValue["rods"], Flatten@Table[{
-       {RGBColor[0.85, 0.2, 0.2], Tube[{{m, 1/2 + h, -1/2}, {m, 1/2 + h, n - 1/2}}, 0.012]},
-       {RGBColor[0.2, 0.3, 0.85], Tube[{{-1/2, m, 1/2 + h}, {n - 1/2, m, 1/2 + h}}, 0.012]},
-       {RGBColor[0.85, 0.7, 0.1], Tube[{{1/2 + h, -1/2, m}, {1/2 + h, n - 1/2, m}}, 0.012]}},
-      {h, -1, n - 1}, {m, 0, n - 1}], {}];
-  (* rods: one coordinate an integer m (through cell centres), the other a half-integer h + 1/2 (on cell faces) *)
-  spk = If[OptionValue["spokes"], {Black, AbsoluteThickness[2], Line[{Mean[#[[2]]], #[[2, 1]]}] & /@ tris}, {}];
-  co = If[TrueQ[OptionValue["co"]], {EdgeForm[{Black, AbsoluteThickness[2]}], FaceForm[RGBColor[0.2, 0.65, 0.4, 0.9]],
-      Polygon[{1, 1, 1} Floor[(n - 1)/2] + # & /@ #] & /@ flCoJitterbug[u]}, {}];
-  Graphics3D[GeometricTransformation[{
-     {EdgeForm[{GrayLevel[0.2], AbsoluteThickness[0.6]}], Opacity[OptionValue["faceOpacity"]],
-      {If[#[[1]] > 0, warm, cool], Polygon[#[[2]]]} & /@ tris},
-     spk, rods,
-     If[OptionValue["beads"], {GrayLevel[0.15], Sphere[DeleteDuplicates[Flatten[tris[[All, 2]], 1], Norm[#1 - #2] < 10^-6 &], 0.03]}, {}],
-     co}, ScalingTransform[{sc, sc, sc}]],
-   Boxed -> False, Lighting -> "Neutral", SphericalRegion -> True,
-   PlotRange -> If[OptionValue["trueSize"], sc {{-0.7, n - 0.3}, {-0.7, n - 0.3}, {-0.7, n - 0.3}}, All],
-   ViewPoint -> {2.6, 1.7, 1.3}, ImageSize -> 420]];
+flCubicGeometry[u_?NumericQ] := With[{t = N@flTofU[Min[u, 0.4999]]},
+  With[{c = Cos[t], s = Sqrt[3.] Sin[t]}, <|"a" -> 2 (c + s) {1., 1., 1.}, "p" -> (s - c) {1., 1., 1.}, "t" -> t|>]];
+flFreeGeometry[uu : {_?NumericQ, _?NumericQ, _?NumericQ}] := Module[{a1, a2, a3, guess, sol, a, p},
+  guess = flCubicGeometry[Mean[uu]]["a"];
+  sol = Quiet@Check[FindRoot[flGeneralEdges[{a1, a2, a3}, uu {a1, a2, a3}] == {6, 6, 6}, Transpose[{{a1, a2, a3}, guess}]], $Failed];
+  If[sol === $Failed, Return[Missing["NoRigidCell"]]];
+  a = {a1, a2, a3} /. sol; p = uu a;
+  If[AllTrue[a, # > 0 &] && Max[Abs[flGeneralEdges[a, p] - 6]] < 10^-8, <|"a" -> a, "p" -> p|>, Missing["NoRigidCell"]]];
+flCellPts[g_Association] := flGeneralPts[g["a"], g["p"]];
+flPhaseName[u_?NumericQ] := SelectFirst[{{0, "octahedron"}, {1/(2 GoldenRatio^2), "\"dodecahedral\" (co: icosahedron)"},
+     {1/4, "truncated-octahedral (A15)"}, {1/(2 GoldenRatio), "icosahedron"}, {1/2, "cuboctahedron"}}, Abs[u - #[[1]]] < 0.004 &, {0, ""}][[2]];
+
+
+(* ::Subsection:: *)
+(*4.1 A block of cells*)
+
+
+(* ::Text:: *)
+(*flBlock[g, n] is the n x n x n block as a framework, built exactly as the page builds it: cells in the order (i, j, k), faces in the order of flFaces, joints numbered in order of first appearance. Each joint remembers the cell and local vertex it first came from, so flBlockJoints[block, g'] places the same joints in another configuration g' (used for the uniform tangents of section 4.4). The spin sense of a face is the sign product of its octant.*)
+
+
+(* ::Input::Initialization:: *)
+flFaceSense = Times @@ Sign[Mean[flGeneralPts[{2, 2, 2}, {0.3, 0.3, 0.3}][[#]]]] & /@ flFaces;
+flFaceOctant = Sign[Mean[flGeneralPts[{2, 2, 2}, {0.3, 0.3, 0.3}][[#]]]] & /@ flFaces;
+flBlock[g_Association, n_Integer] := Module[{P = flCellPts[g], a = g["a"], key, idx = <||>, origin = {}, tris = {}, bars},
+  key[x_] := Round[x, 10.^-6];
+  Do[With[{c = {i, j, k}},
+     Do[With[{ids = Table[With[{x = P[[v]] + c a},
+            If[! KeyExistsQ[idx, key[x]], idx[key[x]] = Length[origin] + 1; AppendTo[origin, {c, v}]]; idx[key[x]]], {v, flFaces[[f]]}]},
+        AppendTo[tris, <|"ids" -> ids, "cell" -> c, "face" -> f, "sense" -> flFaceSense[[f]]|>]], {f, 8}]],
+    {i, 0, n - 1}, {j, 0, n - 1}, {k, 0, n - 1}];
+  bars = DeleteDuplicates[Flatten[Sort /@ {#[[{1, 2}]], #[[{2, 3}]], #[[{1, 3}]]} & /@ tris[[All, "ids"]], 1]];
+  <|"n" -> n, "origin" -> origin, "triangles" -> tris, "bars" -> bars|>];
+flBlockJoints[block_Association, g_Association] := With[{P = flCellPts[g], a = g["a"]}, (P[[#[[2]]]] + #[[1]] a) & /@ block["origin"]];
+
+
+(* ::Subsection:: *)
+(*4.2 Riding a triangle, and the cut plane*)
+
+
+(* ::Text:: *)
+(*flRideTransform gives the rigid motion that holds face 3 of the focus cell where it is in the reference configuration (the cubic one at u = 1/4, or the current one in the three-parameter mode): with F the frame (e1, e2, n) at the face's centroid, it is F_ref . F_current^-1. Applied to the whole picture it shows the twist that the cubic frame hides. flCutPlane gives {normal, offset} for the page's cut: a plane perpendicular to x, y, z or (1,1,1); the part kept is normal . x + offset >= 0, the near side. Triangles, spokes and rods are clipped exactly (flClipPolygon, flClipSegment); the focus cell is never clipped.*)
+
+
+(* ::Input::Initialization:: *)
+flTriangleFrame[{v1_, v2_, v3_}] := Module[{c = (v1 + v2 + v3)/3, e1, n, e2},
+  e1 = Normalize[v1 - c]; n = Normalize[Cross[v2 - v1, v3 - v1]]; e2 = Cross[n, e1];
+  AffineTransform[{Transpose[{e1, e2, n}], c}]];
+flRideTransform[gRef_Association, g_Association, focus_List, view_] := Module[{tri},
+  tri[gg_, vw_] := vw /@ (flCellPts[gg][[flFaces[[3]]]] + ConstantArray[focus gg["a"], 3]);
+  TransformationFunction[TransformationMatrix[flTriangleFrame[tri[gRef, view[gRef]]]] . Inverse[TransformationMatrix[flTriangleFrame[tri[g, view[g]]]]]]];
+flCutPlane[axis_, cut_?NumericQ, n_Integer, side_?NumericQ] := Module[{nrm, span, lowest},
+  If[axis === None, Return[None]];
+  nrm = Switch[axis, "x", {-1, 0, 0}, "y", {0, -1, 0}, "z", {0, 0, -1}, "d", -{1, 1, 1}/Sqrt[3.]];
+  span = If[axis === "d", n side Sqrt[3.], n side]; lowest = If[axis === "d", -0.6 Sqrt[3.], -0.6];
+  {nrm, lowest side + cut span}];
+flClipPolygon[pts_List, None] := pts;
+flClipPolygon[pts_List, {nrm_, off_}] := Module[{d = (nrm . # + off) & /@ pts, out = {}, m = Length[pts]},
+  Do[With[{p = pts[[i]], q = pts[[Mod[i, m] + 1]], dp = d[[i]], dq = d[[Mod[i, m] + 1]]},
+     If[dp >= 0, AppendTo[out, p]];
+     If[dp dq < 0, AppendTo[out, p + dp/(dp - dq) (q - p)]]], {i, m}];
+  out];
+flClipSegment[{p_, q_}, None] := {p, q};
+flClipSegment[{p_, q_}, {nrm_, off_}] := With[{dp = nrm . p + off, dq = nrm . q + off},
+  Which[dp >= 0 && dq >= 0, {p, q}, dp < 0 && dq < 0, {},
+   dp >= 0, {p, p + dp/(dp - dq) (q - p)}, True, {q + dq/(dq - dp) (p - q), q}]];
+
+
+(* ::Subsection:: *)
+(*4.3 The scene*)
+
+
+(* ::Text:: *)
+(*flScene[g, opts] draws what the page draws. Options, with the page's control in brackets: "n" (cells / side), "trueSize" (true size), "ride" (ride a triangle), "triangles", "spokes", "rods", "beads", "co" (co-jitterbug at the focus cell's +++ corner), "paths" (vertex paths of the focus cell), "ghost" (others' opacity), "focus" (focus cell, {i, j, k} from 0), "cutAxis" (None, "x", "y", "z", "d") and "cut" (cut at, 0 to 1). In the unit view each coordinate is divided by the cell side, so the rods stand still; at true size the edge is Sqrt[6]. "joints" -> X draws the block with its joints at X instead (the mode viewer). flLatticeGraphics[u, opts] is flScene[flCubicGeometry[u], opts].*)
+
+
+(* ::Input::Initialization:: *)
+flWarm = RGBColor["#d9732a"]; flCool = RGBColor["#2f6bc4"]; flCoColor = RGBColor["#2e9e62"];
+flRodColors = {RGBColor["#3651c9"], RGBColor["#d4a915"], RGBColor["#c93434"]};  (* rods along x, y, z *)
+Options[flScene] = {"n" -> 2, "trueSize" -> False, "ride" -> False, "triangles" -> True, "spokes" -> True, "rods" -> True,
+   "beads" -> True, "co" -> False, "paths" -> False, "ghost" -> 0.55, "focus" -> Automatic, "cutAxis" -> None, "cut" -> 0.6,
+   "joints" -> None, "rodOpacity" -> 1, "label" -> None, ImageSize -> 460};
+flScene[g_Association, OptionsPattern[]] := Module[{n = OptionValue["n"], view, block, X, focus, side, plane, tris, isF,
+    triG, spokeG, rodG, rodTube, beadG, coG, pathG, ride, a = g["a"], r, lo, hi},
+  view = If[OptionValue["trueSize"], Function[gg, Identity], Function[gg, Function[x, x/gg["a"]]]];
+  focus = Replace[OptionValue["focus"], Automatic :> ConstantArray[Floor[(n - 1)/2], 3]];
+  block = flBlock[g, n];
+  X = Replace[OptionValue["joints"], None :> flBlockJoints[block, g]];
+  side = If[OptionValue["trueSize"], a[[1]], 1.];
+  plane = flCutPlane[OptionValue["cutAxis"], OptionValue["cut"], n, side];
+  tris = {#["sense"], #["cell"] === focus, view[g] /@ X[[#["ids"]]]} & /@ block["triangles"];
+  triG = If[OptionValue["triangles"], {
+     {EdgeForm[{GrayLevel[0.1], Opacity[0.55]}], Opacity[OptionValue["ghost"]],
+      With[{c = flClipPolygon[#[[3]], plane]}, If[Length[c] >= 3, {If[#[[1]] > 0, flWarm, flCool], Polygon[c]}, Nothing]] & /@ Select[tris, ! #[[2]] &]},
+     {EdgeForm[{GrayLevel[0.1]}], {If[#[[1]] > 0, flWarm, flCool], Polygon[#[[3]]]} & /@ Select[tris, #[[2]] &]}}, {}];
+  spokeG = If[OptionValue["spokes"], {GrayLevel[0.05], AbsoluteThickness[1.6],
+     With[{c = flClipSegment[{Mean[#[[3]]], #[[3, 1]]}, plane]}, If[c === {}, Nothing, Line[c]]] & /@ tris}, {}];
+  beadG = If[OptionValue["beads"], {GrayLevel[0.12], Sphere[Select[view[g] /@ X, plane === None || plane[[1]] . # + plane[[2]] >= 0 &], 0.019 side]}, {}];
+  {lo, hi} = {-0.5, n - 0.5}; r = 0.008 side;  (* bead and rod sizes as on the page: 0.045 and 0.019 of its 2.4 cell *)
+  rodTube[col_, ends_] := With[{c = flClipSegment[view[g] /@ ends, plane]}, If[c === {}, Nothing, {col, Tube[c, r]}]];
+  rodG = If[OptionValue["rods"], {Opacity[OptionValue["rodOpacity"]], Flatten@Table[{
+       rodTube[flRodColors[[3]], {{m a[[1]], (h + 0.5) a[[2]], lo a[[3]]}, {m a[[1]], (h + 0.5) a[[2]], hi a[[3]]}}],
+       rodTube[flRodColors[[1]], {{lo a[[1]], m a[[2]], (h + 0.5) a[[3]]}, {hi a[[1]], m a[[2]], (h + 0.5) a[[3]]}}],
+       rodTube[flRodColors[[2]], {{(h + 0.5) a[[1]], lo a[[2]], m a[[3]]}, {(h + 0.5) a[[1]], hi a[[2]], m a[[3]]}}]},
+      {h, -1, n - 1}, {m, 0, n - 1}]}, {}];
+  coG = If[OptionValue["co"] && OptionValue["joints"] === None,
+    {flCoColor, Opacity[0.85], Table[With[{cell = focus + (1 - flFaceOctant[[f]])/2},
+       Polygon[view[g] /@ (flCellPts[g][[flFaces[[f]]]] + ConstantArray[cell a, 3])]], {f, 8}]}, {}];
+  pathG = If[OptionValue["paths"] && OptionValue["joints"] === None,
+    {RGBColor["#0a8f4f"], AbsoluteThickness[2], Table[Line[Table[With[{gs = flCubicGeometry[0.5 s/48]},
+         view[gs][flCellPts[gs][[v]] + focus gs["a"]]], {s, 0, 48}]], {v, 12}]}, {}];
+  ride = If[TrueQ[OptionValue["ride"]], flRideTransform[If[KeyExistsQ[g, "t"], flCubicGeometry[0.25], g], g, focus, view], TransformationFunction[IdentityMatrix[4]]];
+  Graphics3D[GeometricTransformation[{triG, spokeG, rodG, beadG, coG, pathG}, ride],
+   Boxed -> False, Lighting -> "Neutral", SphericalRegion -> True, ViewPoint -> {2.6, 1.9, 2.1},
+   PlotLabel -> OptionValue["label"], ImageSize -> OptionValue[ImageSize]]];
+Options[flLatticeGraphics] = Options[flScene];
+flLatticeGraphics[u_?NumericQ, opts : OptionsPattern[]] := flScene[flCubicGeometry[u], opts];
+flSceneLabel[g_Association] := Module[{u = g["p"][[1]]/g["a"][[1]], t},
+  If[KeyExistsQ[g, "t"], t = g["t"];
+   Column[{Row[{"u = ", NumberForm[u, {4, 3}], "   t = ", NumberForm[t/Degree, {4, 1}], "\[Degree] (each triangle's turn about its normal)"}],
+     Row[{"cell side ", NumberForm[g["a"][[1]], {4, 3}], " (edge \[Sqrt]6)   centroid radius 2 sin t = ", NumberForm[2 Sin[t], {4, 3}]}],
+     Row[{"jitterbug: ", flPhaseName[u] /. "" -> "\[LongDash]", "   co-jitterbug: ", flPhaseName[1/2 - u] /. "" -> "\[LongDash]"}]}, BaseStyle -> {FontFamily -> "Menlo", 11}],
+   Column[{Row[{"u = ", NumberForm[g["p"]/g["a"], {4, 3}], " per rod family"}],
+     Row[{"cell a = ", NumberForm[g["a"], {4, 3}], "   edges ", NumberForm[Sqrt[flGeneralEdges[g["a"], g["p"]]], {5, 4}]}]}, BaseStyle -> {FontFamily -> "Menlo", 11}]]];
+
+
+(* ::Subsection:: *)
+(*4.4 The mode viewer*)
+
+
+(* ::Text:: *)
+(*flAnalyseBlock[g, n] is the page's analysis: the rigidity matrix of the block, its null space and the self-stresses, the six rigid motions removed, and the mechanisms ordered with the three uniform tangents of section 3.2 first (the cubic jitterbug direction, which is the sum of the three d/du_i, then two orthorhombic directions orthonormal to it), then the rest. Each mechanism carries its second-order score. flModeJoints[an, k, amp, phase] is the linear animation x + A Sin[phase] d with the largest joint displacement scaled to amp Sqrt[6]. flFollowMode[an, k, h, steps] walks mechanism k keeping every bar length fixed and reports the distance, the largest error in squared edge length and the cosine between the displacement and the mode: near 1 means a rigid path leaves along this mode; clearly below 1 at every step size means none does.*)
+
+
+(* ::Input::Initialization:: *)
+flOrthonormalise[vs_List, against_List: {}, tol_: 10^-8] := Module[{out = {}, v},
+  Do[v = v0;
+   Do[Do[v = v - (v . w) w, {w, Join[against, out]}], {2}];
+   If[Norm[v] > tol Max[1, Norm[v0]], AppendTo[out, v/Norm[v]]], {v0, vs}];
+  out];
+(* Null space from the reduced row echelon form, free columns in increasing order: the canonical basis the page also uses,
+   so that "mode k" means the same vector in both. *)
+flRREFNullSpace[A_?MatrixQ, rtol_: 10^-9] := Module[{rr = RowReduce[A, Tolerance -> rtol Max[1, Max[Abs[A]]]], piv, free, m = Length[First[A]]},
+  piv = Flatten[FirstPosition[#, x_ /; Abs[x] > 10^-6, {}, {1}, Heads -> False] & /@ rr];
+  free = Complement[Range[m], piv];
+  Table[Module[{v = ConstantArray[0., m]}, v[[f]] = 1.; MapIndexed[(v[[#1]] = -rr[[#2[[1]], f]]) &, piv]; v], {f, free}]];
+flAnalyseBlock[g_Association, n_Integer] := Module[{block = flBlock[g, n], X, bars, R, ns, st, rig, uu, h = 10.^-5, tang, jb, uniform, others, rho, score, modes},
+  X = N@flBlockJoints[block, g]; bars = block["bars"];
+  R = N@Normal@flRigidityMatrix[X, bars];
+  ns = flRREFNullSpace[R]; st = flOrthonormalise[NullSpace[Transpose[R], Tolerance -> 10^-8]];
+  rig = flRigidMotions[X];
+  uu = g["p"]/g["a"];
+  tang = DeleteCases[Table[With[{gp = flFreeGeometry[uu + h UnitVector[3, i]], gm = flFreeGeometry[uu - h UnitVector[3, i]]},
+      If[MissingQ[gp] || MissingQ[gm], Nothing, Flatten[flBlockJoints[block, gp] - flBlockJoints[block, gm]]/(2 h)]], {i, 3}], Nothing];
+  jb = If[Length[tang] == 3, {Total[tang]}, {}];
+  uniform = flOrthonormalise[Join[jb, tang], rig, 10^-6];
+  others = flOrthonormalise[ns, Join[rig, uniform], 10^-7];
+  rho[d_] := With[{dd = Partition[d, 3]}, (#.#) & /@ (dd[[#[[1]]]] - dd[[#[[2]]]] & /@ bars)];
+  score[d_] := With[{r = rho[d]}, If[st === {} || Norm[r] == 0, 0., Norm[st . r]/Norm[r]]];
+  modes = Join[MapIndexed[<|"v" -> #1, "label" -> If[#2[[1]] == 1, "uniform: jitterbug (cubic)", "uniform: orthorhombic " <> ToString[#2[[1]] - 1]], "uniform" -> True|> &, uniform],
+    MapIndexed[<|"v" -> #1, "label" -> "mode " <> ToString[#2[[1]]], "uniform" -> False|> &, others]];
+  modes = Append[#, "second" -> score[#["v"]]] & /@ modes;
+  <|"g" -> g, "block" -> block, "X" -> X, "bars" -> bars, "rank" -> MatrixRank[R, Tolerance -> 10^-8],
+    "mechanisms" -> 3 Length[X] - 6 - MatrixRank[R, Tolerance -> 10^-8], "selfStresses" -> Length[st],
+    "maxwell" -> 3 Length[X] - 6 - Length[bars], "modes" -> modes, "L2" -> flBarLengths2[X, bars]|>];
+flModeJoints[an_Association, k_Integer, amp_?NumericQ, phase_?NumericQ] := Module[{v = Partition[an["modes"][[k]]["v"], 3], mx},
+  mx = Max[Norm /@ v]; an["X"] + amp Sqrt[6.] Sin[phase] v/mx];
+flFollowMode[an_Association, k_Integer, h_?NumericQ, steps_Integer, dir_: 1] := Module[{d = an["modes"][[k]]["v"], res},
+  res = flFollow[an["X"], an["bars"], dir d, h, steps];
+  Append[res, "cos" -> Abs[Flatten[res["x"] - an["X"]] . d]/Max[10^-300, res["displacement"]]]];
+flModeLabel[an_Association, k_Integer, follow_: None] := Module[{md = an["modes"][[k]]},
+  Column[Join[{Row[{"block ", an["block"]["n"], "^3: ", Length[an["X"]], " joints, ", Length[an["bars"]], " bars, rank ", an["rank"]}],
+     Row[{"mechanisms ", an["mechanisms"], "   self-stresses ", an["selfStresses"], "   Maxwell ", an["maxwell"]}],
+     Row[{md["label"], ": ", If[md["second"] < 10^-7, "passes the second-order test", "blocked at second order (score " <> ToString[NumberForm[md["second"], 2]] <> ")"]}]},
+    If[follow === None, {}, {Row[{"followed ", NumberForm[follow["distance"], {4, 3}], "   edge\.b2 error ", ScientificForm[follow["barError"], 2],
+        "   direction kept cos ", NumberForm[follow["cos"], {5, 4}]}]}]], BaseStyle -> {FontFamily -> "Menlo", 11}]];
+
+
+(* ::Subsection:: *)
+(*4.5 The explorers*)
+
+
+(* ::Text:: *)
+(*flExplorer[] has the page's panels as controls: the motion (u, with the five named shapes as bookmarks), View (true size, ride a triangle, cells per side), Layers, Inside (focus cell, cut plane) and the three degrees of freedom. flModeExplorer[n, u] is the page's mode viewer for the n x n x n block at bead offset u: choose a mode, then either animate it linearly (phase, amplitude) or follow it with the edges kept rigid (follow distance; the walk is recomputed when the distance is released).*)
 
 
 (* ::Input::Initialization:: *)
 flExplorer[] := Manipulate[
-  flLatticeGraphics[u, "n" -> n, "trueSize" -> trueSize, "spokes" -> spokes, "cut" -> If[cutOn, cut, None], "co" -> coOn],
-  {{u, 0.25, "bead offset u"}, 0, 0.5, Appearance -> "Labeled"},
-  {{n, 2, "cells per side"}, {1, 2, 3}},
-  {{trueSize, False, "true size (rods move)"}, {False, True}},
-  {{spokes, True, "spin markers"}, {False, True}},
-  {{coOn, False, "highlight a co-jitterbug"}, {False, True}},
-  {{cutOn, False, "cut away"}, {False, True}},
-  {{cut, 3, "keep i+j+k \[LessEqual]"}, 0, 6, 1},
-  Bookmarks -> {"octahedron" :> (u = 0), "dodecahedral (co-icosahedron)" :> (u = N[1/(2 GoldenRatio^2)]),
-    "truncated octahedral / A15" :> (u = 1/4), "icosahedron" :> (u = N[1/(2 GoldenRatio)]), "cuboctahedron" :> (u = 1/2)},
+  With[{g = If[free, Replace[flFreeGeometry[{ux, uy, uz}], _Missing -> flCubicGeometry[0.25]], flCubicGeometry[u]]},
+   flScene[g, "n" -> n, "trueSize" -> trueSize, "ride" -> ride, "triangles" -> triOn, "spokes" -> spokes, "rods" -> rodsOn,
+    "beads" -> beadsOn, "co" -> coOn, "paths" -> pathsOn, "ghost" -> ghost, "focus" -> Clip[{fi, fj, fk}, {0, n - 1}],
+    "cutAxis" -> cutAxis, "cut" -> cut,
+    "label" -> If[free && MissingQ[flFreeGeometry[{ux, uy, uz}]], Style["no rigid cell for those offsets", Red], flSceneLabel[g]]]],
+  {{u, 0.25, "u"}, 0, 0.5, Appearance -> "Labeled"},
+  Delimiter, Style["View", Bold],
+  {{trueSize, False, "true size (rods move apart)"}, {False, True}},
+  {{ride, False, "ride a triangle"}, {False, True}},
+  {{n, 2, "cells / side"}, {1, 2, 3, 4}},
+  Delimiter, Style["Layers", Bold],
+  {{triOn, True, "triangles"}, {False, True}}, {{spokes, True, "spin markers"}, {False, True}},
+  {{rodsOn, True, "rods"}, {False, True}}, {{beadsOn, True, "beads"}, {False, True}},
+  {{coOn, False, "co-jitterbug at the focus cell's +++ corner"}, {False, True}},
+  {{pathsOn, False, "vertex paths of the focus cell"}, {False, True}},
+  {{ghost, 0.55, "others' opacity"}, 0, 1, Appearance -> "Labeled"},
+  Delimiter, Style["Inside", Bold],
+  {{fi, 0, "focus i"}, 0, 3, 1, Appearance -> "Labeled"}, {{fj, 0, "focus j"}, 0, 3, 1, Appearance -> "Labeled"}, {{fk, 0, "focus k"}, 0, 3, 1, Appearance -> "Labeled"},
+  {{cutAxis, None, "cut plane"}, {None -> "none", "x", "y", "z", "d" -> "x+y+z"}},
+  {{cut, 0.6, "cut at"}, 0, 1, Appearance -> "Labeled"},
+  Delimiter, Style["Three degrees of freedom", Bold],
+  {{free, False, "each rod family slides on its own"}, {False, True}},
+  {{ux, 0.15, "u on x-rods"}, 0, 0.5, Appearance -> "Labeled"}, {{uy, 0.25, "u on y-rods"}, 0, 0.5, Appearance -> "Labeled"}, {{uz, 0.35, "u on z-rods"}, 0, 0.5, Appearance -> "Labeled"},
+  Bookmarks -> {"octahedron" :> (u = 0), "\"dodecahedral\"" :> (u = N[1/(2 GoldenRatio^2)]), "truncated octahedral / A15" :> (u = 1/4),
+    "icosahedron" :> (u = N[1/(2 GoldenRatio)]), "cuboctahedron" :> (u = 1/2)},
+  ControlPlacement -> Left, SaveDefinitions -> True];
+flModeExplorer[n : (_Integer) : 2, u : (_?NumericQ) : 0.25] := DynamicModule[{an = flAnalyseBlock[flCubicGeometry[u], n]},
+  Manipulate[
+   With[{fl = If[kind === "follow" && dist > 0, flFollowMode[an, k, 0.02, Max[1, Round[dist/0.02]], dir], None]},
+    flScene[an["g"], "n" -> n, "trueSize" -> True, "co" -> False, "paths" -> False, "rodOpacity" -> 0.45,
+     "joints" -> If[fl === None, flModeJoints[an, k, amp, phase], fl["x"]], "label" -> flModeLabel[an, k, fl]]],
+   {{k, 1, "mode"}, Thread[Range[Length[an["modes"]]] -> (#["label"] <> If[#["uniform"], "", If[#["second"] < 10^-7, "  (2nd order ok)", "  (2nd order blocked)"]] & /@ an["modes"])], ControlType -> PopupMenu},
+   {{kind, "animate", ""}, {"animate", "follow"}},
+   {{amp, 0.35, "amplitude"}, 0, 1, Appearance -> "Labeled"},
+   {{phase, Pi/2, "phase"}, 0, 2 Pi, ControlType -> Animator, AnimationRate -> 1.5, AnimationRunning -> False},
+   {{dist, 0.2, "follow distance"}, 0, 1, ContinuousAction -> False, Appearance -> "Labeled"},
+   {{dir, 1, "direction"}, {1 -> "forward", -1 -> "reverse"}},
+   ControlPlacement -> Left, TrackedSymbols :> {k, kind, amp, phase, dist, dir}],
   SaveDefinitions -> True];
