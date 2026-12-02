@@ -546,7 +546,7 @@ function modeHud() {
     md ? `${md.label}: ${second}` : ''];
   if (ms.kind === 'follow' && ms.f && ms.f.steps) {
     const D = ms.f.X.map((x, q) => x - an.X[q]), c = vdot(D, md.v) / (vnorm(D) || 1);
-    lines.push(`followed ${ms.f.s.toFixed(3)} (edge &radic;6 = 2.449)   edge&sup2; error ${ms.f.res.toExponential(1)}   direction kept cos ${Math.abs(c).toFixed(4)}`);
+    lines.push(`followed ${ms.f.s.toFixed(3)} (edge &radic;6 = 2.449)   edge&sup2; error ${ms.f.res.toExponential(1)}   direction kept cos ${Math.abs(c).toFixed(4)}   step ${(ms.stepMs || 0).toFixed(0)} ms${followWorker ? ' (background thread)' : ''}`);
     lines.push(`<span class="dim">cos &asymp; 1: a rigid path leaves along this mode; cos well below 1: it does not, and the walk slid sideways</span>`);
   }
   $('hud').innerHTML = lines.join('<br>');
@@ -568,19 +568,36 @@ $('analyse').onclick = analyseNow;
 $('modeOff').onclick = () => { ms.active = false; sync(); };
 $('modeAnim').onclick = () => setKind('anim');
 $('modeFollow').onclick = () => setKind('follow');
-$('modeRev').onclick = () => { ms.dir = -ms.dir; if (ms.f) for (let q = 0; q < ms.f.tau.length; q++) ms.f.tau[q] = -ms.f.tau[q]; };
+$('modeRev').onclick = () => { ms.dir = -ms.dir; if (ms.busy) ms.flip = !ms.flip; else if (ms.f) for (let q = 0; q < ms.f.tau.length; q++) ms.f.tau[q] = -ms.f.tau[q]; };
 $('modeRestart').onclick = () => { ms.f = null; ms.phase = 0; if (ms.active) rebuild(); };
 $('modeSel').addEventListener('change', () => { ms.f = null; ms.phase = 0; });
+// The rigid walk runs in a Web Worker, so a slow step never blocks drawing or the controls.
+// The worker gets the same followStep source as the main thread (no second copy of the code).
+const WORKER_SRC = [barLen2, rMul, rtMul, cgls, followStep].map(f => f.toString()).join('\n') +
+  `\nconst vdot = ${vdot.toString()};\nconst vnorm = ${vnorm.toString()};\nlet an = null;\n` +
+  `onmessage = e => { const d = e.data; if (d.init) { an = d.init; return; } const t0 = performance.now(); followStep(an, d.f, d.h); d.f.ms = performance.now() - t0; postMessage({ gen: d.gen, f: d.f }); };`;
+let followWorker = null;
+try { followWorker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })));
+  followWorker.onerror = () => { followWorker = null; ms.busy = false; };
+  followWorker.onmessage = e => { if (e.data.gen !== ms.gen || !ms.f) { ms.busy = false; return; }
+    const f = e.data.f; if (ms.flip) { for (let q = 0; q < f.tau.length; q++) f.tau[q] = -f.tau[q]; ms.flip = false; }
+    ms.f = f; ms.busy = false; ms.stepMs = f.ms; rebuild(); };
+} catch (e) { followWorker = null; }
+function startFollower() {
+  const md = ms.an.modes[+$('modeSel').value]; if (!md) return false;
+  ms.f = makeFollower(ms.an, md); if (ms.dir < 0) for (let q = 0; q < ms.f.tau.length; q++) ms.f.tau[q] = -ms.f.tau[q];
+  ms.gen = (ms.gen || 0) + 1; ms.busy = false; ms.flip = false;
+  if (followWorker) followWorker.postMessage({ init: { block: { bars: ms.an.block.bars }, J: ms.an.J, L2: ms.an.L2 } });
+  return true;
+}
 function modeTick(dt) {
   if (!ms.active) return;
-  if (ms.kind === 'anim') ms.phase += dt * 2.2 * +$('speed').value;
-  else {
-    const md = ms.an.modes[+$('modeSel').value]; if (!md) return;
-    if (!ms.f) { ms.f = makeFollower(ms.an, md); if (ms.dir < 0) for (let q = 0; q < ms.f.tau.length; q++) ms.f.tau[q] = -ms.f.tau[q]; }
-    const cap = +$('amp').value * Math.sqrt(6) * 2;
-    if (ms.f.s < cap) followStep(ms.an, ms.f, 0.02 * +$('speed').value);
-  }
-  rebuild();
+  if (ms.kind === 'anim') { ms.phase += dt * 2.2 * +$('speed').value; rebuild(); return; }
+  if (!ms.f && !startFollower()) return;
+  const cap = +$('amp').value * Math.sqrt(6) * 2, h = 0.02 * +$('speed').value;
+  if (ms.f.s >= cap || ms.busy) return;
+  if (followWorker) { ms.busy = true; followWorker.postMessage({ gen: ms.gen, f: ms.f, h }); }
+  else { const t0 = performance.now(); followStep(ms.an, ms.f, h); ms.stepMs = performance.now() - t0; rebuild(); }   // fallback: main thread
 }
 function fitCamera() {
   const g = cellGeom(), n = nCells(), side = $('trueSize').checked ? Math.max(...g.a) : 2.4;
