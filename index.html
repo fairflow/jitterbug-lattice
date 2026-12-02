@@ -28,6 +28,8 @@ h1 small{font-weight:400;color:var(--muted);font-size:13px;margin-left:6px}
 .hud{position:absolute;top:10px;left:10px;font:12px/1.55 var(--f-mono);background:color-mix(in srgb,var(--panel) 85%,transparent);
   border:1px solid var(--line);border-radius:8px;padding:6px 9px;pointer-events:none;max-width:calc(100% - 20px)}
 .hud .dim{color:var(--muted)}
+.status{position:absolute;inset:auto 10px 50% 10px;text-align:center;font-size:14px;color:var(--muted);pointer-events:none}
+.status.fail{color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;pointer-events:auto;max-width:560px;margin:0 auto}
 .legend{position:absolute;bottom:10px;left:10px;display:flex;gap:12px;font-size:12px;color:var(--muted);
   background:color-mix(in srgb,var(--panel) 85%,transparent);border:1px solid var(--line);border-radius:8px;padding:5px 9px}
 .sw{display:inline-block;width:11px;height:11px;border-radius:2px;vertical-align:-1px;margin-right:4px}
@@ -64,6 +66,8 @@ select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid va
     </header>
     <div class="viewport" id="vp">
       <div class="hud" id="hud"></div>
+      <div class="status" id="status">Starting the 3D view&hellip;</div>
+      <noscript><div class="status">This page needs JavaScript to draw the lattice.</div></noscript>
       <div class="legend"><span><span class="sw" style="background:var(--warm)"></span>turns + about its outward normal</span><span><span class="sw" style="background:var(--cool)"></span>turns &minus;</span><span><span class="sw" style="background:var(--co)"></span>co-jitterbug</span></div>
     </div>
     <div class="transport">
@@ -136,6 +140,10 @@ select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid va
 <script>
 // test hook: ?shot renders once without the animation loop and records errors in <body data-errors>
 window.__errors = []; addEventListener('error', e => { window.__errors.push(String(e.message)); document.body.dataset.errors = window.__errors.join(' | '); });
+// If the module below has not started after 10 s, say why the view is empty instead of leaving a dead page.
+setTimeout(() => { if (window.__flower) return; const el = document.getElementById('status'); if (!el) return; el.className = 'status fail';
+  el.innerHTML = 'The 3D view did not start. Either this viewer does not run scripts (a file preview pane, for example) or three.js could not be fetched from cdn.jsdelivr.net. Open the page in Chrome, Safari, Firefox or Edge, online.' +
+    (window.__errors.length ? '<br><small>' + window.__errors.join(' | ') + '</small>' : ''); }, 10000);
 </script>
 <script type="module">
 import * as THREE from 'three';
@@ -295,36 +303,40 @@ function analyseBlock(g, n) {
            modes, stresses, L2: barLen2(X, block.bars) };
 }
 // Predictor-corrector continuation along a mode, keeping every bar length fixed.
-function cholesky(M, n) { const L = Float64Array.from(M);
-  for (let j = 0; j < n; j++) { let d = L[j*n+j]; for (let k = 0; k < j; k++) d -= L[j*n+k]**2; if (d <= 0) return null; d = Math.sqrt(d); L[j*n+j] = d;
-    for (let i = j + 1; i < n; i++) { let s = L[i*n+j]; for (let k = 0; k < j; k++) s -= L[i*n+k]*L[j*n+k]; L[i*n+j] = s / d; }
-    for (let k = j + 1; k < n; k++) L[j*n+k] = 0; }
-  return L; }
-function cholSolve(L, n, b) { const y = Float64Array.from(b);
-  for (let i = 0; i < n; i++) { let s = y[i]; for (let k = 0; k < i; k++) s -= L[i*n+k]*y[k]; y[i] = s / L[i*n+i]; }
-  for (let i = n - 1; i >= 0; i--) { let s = y[i]; for (let k = i + 1; k < n; k++) s -= L[k*n+i]*y[k]; y[i] = s / L[i*n+i]; }
-  return y; }
-function rrT(R, B, n, mu) { const M = new Float64Array(B*B);
-  for (let i = 0; i < B; i++) for (let j = i; j < B; j++) { let s = 0; const oi = i*n, oj = j*n; for (let k = 0; k < n; k++) { const a = R[oi+k]; if (a !== 0) s += a * R[oj+k]; } M[i*B+j] = M[j*B+i] = s; }
-  for (let i = 0; i < B; i++) M[i*B+i] += mu; return M; }
+// Sparse products with the rigidity matrix (6 non-zeros per row), so a step costs O(bars), not O(bars^2 x joints).
+function rMul(X, bars, v) { return bars.map(([i, j]) => { let s = 0; for (let a = 0; a < 3; a++) s += (X[3*i+a] - X[3*j+a]) * (v[3*i+a] - v[3*j+a]); return s; }); }
+function rtMul(X, bars, y, n) { const out = new Float64Array(n);
+  bars.forEach(([i, j], b) => { for (let a = 0; a < 3; a++) { const e = (X[3*i+a] - X[3*j+a]) * y[b]; out[3*i+a] += e; out[3*j+a] -= e; } }); return out; }
+// CGLS: the minimum-norm least-squares solution of R x = b (x0 = 0 keeps it in the row space of R).
+function cgls(X, bars, n, b, maxIt = 2000, tol = 1e-15) {
+  const x = new Float64Array(n); let r = Float64Array.from(b), s = rtMul(X, bars, r, n), p = Float64Array.from(s);
+  let gamma = vdot(s, s); const g0 = gamma;
+  for (let it = 0; it < maxIt && gamma > tol * tol * Math.max(g0, 1e-300); it++) {
+    const q = rMul(X, bars, p), qq = vdot(q, q); if (qq === 0) break;
+    const alpha = gamma / qq;
+    for (let k = 0; k < n; k++) x[k] += alpha * p[k];
+    for (let k = 0; k < r.length; k++) r[k] -= alpha * q[k];
+    s = rtMul(X, bars, r, n); const g1 = vdot(s, s), beta = g1 / gamma; gamma = g1;
+    for (let k = 0; k < n; k++) p[k] = s[k] + beta * p[k];
+  }
+  return x;
+}
 function makeFollower(an, mode) {
   return { X: Float64Array.from(an.X), tau: Float64Array.from(mode.v), s: 0, steps: 0, res: 0, keep: 1, minKeep: 1 };
 }
 function followStep(an, f, h) {
-  const bars = an.block.bars, J = an.J, B = an.B, n = 3*J;
+  const bars = an.block.bars, n = 3*an.J;
   for (let q = 0; q < n; q++) f.X[q] += h * f.tau[q];                     // predictor
-  let R, L;
   for (let it = 0; it < 10; it++) {                                        // corrector: minimal-norm Gauss-Newton
-    const r = barLen2(f.X, bars).map((x, b) => x - an.L2[b]);
-    f.res = Math.max(...r.map(Math.abs));
-    R = rigidity(f.X, bars, J); L = cholesky(rrT(R, B, n, 1e-10 * 6), B);
-    if (f.res < 1e-11 || !L) break;
-    const y = cholSolve(L, B, r.map(x => x / 2));
-    for (let q = 0; q < n; q++) { let s = 0; for (let b = 0; b < B; b++) s += R[b*n+q] * y[b]; f.X[q] -= s; }
+    const r = barLen2(f.X, bars).map((x, b) => (x - an.L2[b]) / 2);
+    f.res = 2 * Math.max(...r.map(Math.abs));
+    if (f.res < 1e-11) break;
+    const d = cgls(f.X, bars, n, r);
+    for (let q = 0; q < n; q++) f.X[q] -= d[q];
   }
-  // project the tangent onto the null space at the new point: tau - R^T (R R^T + mu)^-1 R tau
-  const Rt = matVec(R, B, n, f.tau), y = cholSolve(L, B, Rt), t2 = Float64Array.from(f.tau);
-  for (let q = 0; q < n; q++) { let s = 0; for (let b = 0; b < B; b++) s += R[b*n+q] * y[b]; t2[q] -= s; }
+  // project the tangent onto the null space at the new point: tau - R^+ R tau
+  const d = cgls(f.X, bars, n, rMul(f.X, bars, f.tau)), t2 = Float64Array.from(f.tau);
+  for (let q = 0; q < n; q++) t2[q] -= d[q];
   f.keep = vnorm(t2); f.minKeep = Math.min(f.minKeep, f.keep);
   const nt = f.keep || 1; for (let q = 0; q < n; q++) f.tau[q] = t2[q] / nt;
   f.s += Math.abs(h); f.steps++;
@@ -401,6 +413,7 @@ function triFrame(v) {
   const m = new THREE.Matrix4().makeBasis(e1, e2, n); m.setPosition(...c); return m;
 }
 
+let dirty = true;
 const ms = { an: null, active: false, kind: 'anim', phase: 0, f: null, dir: 1, g: null };
 function modeJoints() {
   const an = ms.an, md = an.modes[+$('modeSel').value]; if (!md) return an.X;
@@ -411,6 +424,7 @@ function modeJoints() {
   return X;
 }
 function rebuild() {
+  dirty = true;
   if (ms.active) return rebuildModes();
   const g = cellGeom(), V = view(g), n = nCells();
   const focus = $('focus').value.split(',').map(Number);
@@ -609,7 +623,7 @@ $('reset').onclick = fitCamera;
 $('play').onclick = () => { st.playing = !st.playing; $('play').textContent = st.playing ? 'Pause' : 'Play'; };
 fillFocus();
 
-function resize() { const r = vp.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix(); }
+function resize() { const r = vp.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix(); dirty = true; }
 new ResizeObserver(resize).observe(vp); resize();
 const params = new URLSearchParams(location.search);
 for (const [k, v] of params) { const el = document.getElementById(k); if (!el) continue; if (el.type === 'checkbox') el.checked = v === '1'; else el.value = v; }
@@ -631,9 +645,11 @@ else renderer.setAnimationLoop(now => {
     if (st.u >= 0.5) { st.u = 0.5; st.dir = -1; } if (st.u <= 0) { st.u = 0; st.dir = 1; }
     $('u').value = st.u; $('uval').textContent = st.u.toFixed(3); rebuild();
   }
-  controls.update(); renderer.render(scene, camera);
+  if (controls.update() || dirty) { renderer.render(scene, camera); dirty = false; }   // draw only when something changed
 });
 sync(); fitCamera();
+controls.addEventListener('change', () => { dirty = true; });
+{ const el = document.getElementById('status'); if (el) el.remove(); }
 window.__flower = { cellPts, edgeSq, solveFree, cubicCell, FACES, FACE_SENSE, st, rebuild, analyseBlock, ms };
 </script>
 </body>
