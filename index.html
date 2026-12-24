@@ -91,8 +91,8 @@ select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid va
     <div class="viewport" id="vp">
       <div class="status" id="status">Starting the 3D view&hellip;</div>
       <div class="inspect" id="inspector" role="region" aria-label="Rod-end close-up" hidden>
-        <div class="bar" id="insBar"><span>Rod end</span><button id="insIn" title="Zoom in" aria-label="Zoom in">+</button><button id="insOut" title="Zoom out" aria-label="Zoom out">&minus;</button><button id="insClose" title="Close" aria-label="Close">&times;</button></div>
-        <div class="pick"><select id="insRod" aria-label="Rod"></select><select id="insEnd" aria-label="End"><option value="0">+ end</option><option value="1">&minus; end</option></select></div>
+        <div class="bar" id="insBar"><span>Rod or track end</span><button id="insIn" title="Zoom in" aria-label="Zoom in">+</button><button id="insOut" title="Zoom out" aria-label="Zoom out">&minus;</button><button id="insClose" title="Close" aria-label="Close">&times;</button></div>
+        <div class="pick"><select id="insRod" aria-label="Rod or track"></select><select id="insEnd" aria-label="End"><option value="0">+ end</option><option value="1">&minus; end</option></select><label class="chk" title="Draw the cylinder only as far as the ball"><input type="checkbox" id="insCut" checked> cut</label></div>
         <div class="pane" id="insPane"></div>
         <p id="insNote"></p>
       </div>
@@ -127,7 +127,7 @@ select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid va
       <label class="chk"><input type="checkbox" id="loose"> Take the lattice out: show the tilt the tracks leave free</label>
       <div class="row"><label>Tilt</label><input type="range" id="tilt" min="0" max="1" step="0.05" value="0.7"><output id="tiltval">0.70</output></div>
       <label class="chk"><input type="checkbox" id="inspect"> Inspect a rod end: floating close-up</label>
-      <p class="note">Each rod ends in a small ball running in a track. A track is two parallel bars: the rod passes between them, and the ball, too big for the gap, rides on their outer edges, so the rod cannot be pulled through. With the tracks on, click any ball to see it close up. The tracks at one end of the rods are at right angles to those at the other, and they slide along the edges of a fixed frame. Shown at true size. In a block of 2&times;2&times;2 or more the lattice keeps the rods square to each other, and the tracks hold the block square to the frame; a single cell is not held square.</p>
+      <p class="note">Each rod ends in a small ball that glides inside a track: a cylinder with a slot along it, an eighth of a turn wide (&pi;/4, leaving 7&pi;/4 of wall). The rod passes through the slot and the ball cannot. Each track ends in larger balls of its own, held in the same way by the larger slotted cylinders that form the cage, so the tracks slide along the cage. The tracks at one end of the rods are at right angles to those at the other. With the tracks on, click a track or an edge of the cage to see the nearest ball close up, with its cylinder cut open. Shown at true size. In a block of 2&times;2&times;2 or more the lattice keeps the rods square to each other, and the tracks hold the block square to the frame, apart from the play of the balls in their cylinders; a single cell is not held square.</p>
       <div class="row"><label>Cells / side</label><input type="range" id="n" min="1" max="4" step="1" value="2"><output id="nval">2</output></div>
       <div class="row"><label>Speed</label><input type="range" id="speed" min="0.1" max="2" step="0.1" value="0.6"><output id="speedval">0.6</output></div>
     </details>
@@ -453,21 +453,42 @@ world.add(triRest, triFocus, triCo, edges, spokes, paths, beads, rods);
 
 // ---------- rod frame: ball-ended rods in tracks ----------
 // Family f runs along axis f, with b = f+1 and c = f+2 (cyclic). At its + end the tracks lie along b, one for each value of c,
-// and slide along c; at its - end they lie along c, one for each value of b, and slide along b. The frame's edges are the rails.
-// Positions are true-size, measured from the centre of the block; the frame is a cube fixed in space.
+// and slide along c; at its - end they lie along c, one for each value of b, and slide along b.
+// A track is a slotted cylinder holding the balls on the rod ends. It ends in larger balls, held by larger slotted cylinders along the cage edges.
+// Positions are true-size, measured from the centre of the block; the cage is a cube fixed in space.
 const frame = new THREE.Group(); frame.visible = false; world.add(frame);
 const inst = (geo, count, clip) => { const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0, clippingPlanes: clip ? [clipPlane] : [] }), count);
   m.frustumCulled = false; frame.add(m); return m; };
-// room for the largest block, n = 4: 60 rods, 27 tracks (2 bars and 2 sliders each), 12 cage edges
-const fRods = inst(new THREE.CylinderGeometry(1, 1, 1, 16, 1), 64), fBalls = inst(new THREE.SphereGeometry(1, 32, 20), 128), fBars = inst(new THREE.BoxGeometry(1, 1, 1), 108), fCage = inst(new THREE.BoxGeometry(1, 1, 1), 12);
-// ball radius, rod radius, half the gap between the two bars of a track, bar thickness (gap wider than the rod, narrower than the ball)
-const BALL = 0.14, ROD = 0.035, GAP = 0.07, BAR = 0.08, FREE_MAX = 2 * Math.sqrt(EDGE2);                  // FREE_MAX: a cell side never exceeds this when the families slide separately
-const fs = { phase: 0 };
+// ball and rod radii; bore and wall of a track; angle cut out for the rod; the cage cylinders and the balls in them are the same shape, BIG times larger
+const BALL = 0.14, ROD = 0.035, BORE = 0.15, WALL = 0.035, SLOT = Math.PI / 4, BIG = 1.6, OUTER = BORE + WALL, NODE = 0.42;
+const FREE_MAX = 2 * Math.sqrt(EDGE2);                               // a cell side never exceeds this when the families slide separately
+function slotted(slots) {                                            // cylinder of unit length along y, bore BORE, with a slot SLOT wide centred on each angle given (from x towards z)
+  const pos = [], nor = [], quad = (P, N) => {                        // four corners in order round the face, and their outward normals
+    const [a, b, c] = P, e = a.map((_, i) => b[i] - a[i]), g = a.map((_, i) => c[i] - a[i]);
+    const x = (e[1] * g[2] - e[2] * g[1]) * N[0][0] + (e[2] * g[0] - e[0] * g[2]) * N[0][1] + (e[0] * g[1] - e[1] * g[0]) * N[0][2];
+    for (const i of x > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) { pos.push(...P[i]); nor.push(...N[i]); } };
+  const at = (w, y, k) => [k * Math.cos(w), y, k * Math.sin(w)], full = !slots.length;
+  const arcs = full ? [[0, 2 * Math.PI]] : slots.map((s, i) => [s + SLOT / 2, (i + 1 < slots.length ? slots[i + 1] : slots[0] + 2 * Math.PI) - SLOT / 2]);
+  for (const [w0, w1] of arcs) {
+    const m = Math.ceil((w1 - w0) / (Math.PI / 20)), w = i => w0 + (w1 - w0) * i / m;
+    for (let i = 0; i < m; i++) { const u = w(i), v = w(i + 1);
+      for (const [k, s] of [[OUTER, 1], [BORE, -1]]) quad([at(u, -0.5, k), at(v, -0.5, k), at(v, 0.5, k), at(u, 0.5, k)], [at(u, 0, s), at(v, 0, s), at(v, 0, s), at(u, 0, s)]);
+      for (const y of [-0.5, 0.5]) quad([at(u, y, BORE), at(v, y, BORE), at(v, y, OUTER), at(u, y, OUTER)], Array(4).fill([0, Math.sign(y), 0])); }
+    if (!full) for (const [t, s] of [[w0, -1], [w1, 1]]) quad([at(t, -0.5, BORE), at(t, -0.5, OUTER), at(t, 0.5, OUTER), at(t, 0.5, BORE)], Array(4).fill([-s * Math.sin(t), 0, s * Math.cos(t)]));
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); return g;
+}
+// room for the largest block, n = 4: 60 rods, 27 tracks
+const fRods = inst(new THREE.CylinderGeometry(1, 1, 1, 16, 1), 64), fBalls = inst(new THREE.SphereGeometry(1, 32, 20), 128);
+const fTubes = inst(slotted([0]), 27), fStems = inst(new THREE.CylinderGeometry(1, 1, 1, 32, 1), 108), fEnds = inst(new THREE.SphereGeometry(1, 32, 20), 54);   // the tracks: cylinders, end discs and stems, end balls
+const fCage1 = inst(slotted([0]), 6), fCage2 = inst(slotted([-Math.PI / 2, 0]), 3), fCage0 = inst(slotted([]), 3), fNodes = inst(new THREE.SphereGeometry(1, 32, 20), 8);   // cage edges with one slot, two or none; corners
+const TRACK_PARTS = [fTubes, fStems, fEnds], CAGE_PARTS = [fCage1, fCage2, fCage0, fNodes];
+const fs = { phase: 0, hold: [] };                                   // hold: for every ball, rod ends first and then track ends, the cylinder that holds it
 function frameSize(n) {                                              // big enough for the widest state of the motion
   const reach = n * ($('free').checked ? FREE_MAX : 4) / 2;           // outermost rod from the centre
-  const ball = reach + 0.7, slack = 2 * ball - Math.sqrt(4 * ball * ball - 0.5);                // a rod tilted as far as the slider allows reaches this much less far
-  // ball: plane of the ball centres; rail: edges of the frame; seat: middle of the bars, their outer edges just touching a ball pulled in by the slack
-  return { ball, rail: ball + 0.2, slack, seat: ball - slack - Math.sqrt(BALL * BALL - GAP * GAP) - BAR / 2 };
+  const ball = reach + 1.05, play = BORE - BALL;                      // ball: planes of the ball centres, which hold the axes of the tracks and of the cage edges
+  // tube: half-length of a track's cylinder, stopping short of the cage; swing: how far a rod end can move at each end before the rod, leaning, has used up the play of both balls
+  return { ball, tube: ball - BIG * OUTER - 0.06, swing: Math.min(0.5, Math.sqrt(4 * ball * play - 2 * play * play)) };
 }
 function frameRods(g, n, tilt, phase) {                              // the two ball centres of every rod
   const { ball } = frameSize(n), out = [];
@@ -475,54 +496,67 @@ function frameRods(g, n, tilt, phase) {                              // the two 
     for (let m = 0; m < n; m++) for (let h = 0; h <= n; h++) {
       const y = (m - (n - 1) / 2) * g.a[b], z = (h - n / 2) * g.a[c], k = out.length;
       const db = tilt * Math.sin(phase * (1 + 0.13 * (k % 4)) + 2.4 * k), dc = tilt * Math.sin(phase * (1.1 + 0.11 * (k % 3)) + 1.7 * k + 1);
-      const P = [0, 0, 0], Q = [0, 0, 0]; P[f] = ball; P[b] = y + db; P[c] = z;           // + end: free along b only
-      Q[f] = -Math.sqrt(4 * ball * ball - db * db - dc * dc) + ball; Q[b] = y; Q[c] = z + dc; // - end: free along c only; the rod keeps its length
+      const P = [0, 0, 0], Q = [0, 0, 0], half = Math.sqrt(4 * ball * ball - db * db - dc * dc) / 2;   // the rod keeps its length, 2 ball
+      P[f] = half; P[b] = y + db; P[c] = z;                           // + end: free along b only
+      Q[f] = -half; Q[b] = y; Q[c] = z + dc;                          // - end: free along c only
       out.push({ f, P, Q });
     } }
   return out;
 }
 function rebuildFrame(g, n, centre) {
-  const { rail, seat } = frameSize(n), loose = $('loose').checked;
-  const M = new THREE.Matrix4(), q0 = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), S = new THREE.Vector3();
-  frame.position.set(...centre);
-  let i = 0, j = 0, k = 0;
-  for (const { f, P, Q } of frameRods(g, n, loose ? 0.5 * +$('tilt').value : 0, fs.phase)) {
-    const a = new THREE.Vector3(...P), b = new THREE.Vector3(...Q), d = a.clone().sub(b), len = d.length();
-    M.compose(a.clone().add(b).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(up, d.divideScalar(len)), S.set(ROD, len, ROD));
-    fRods.setMatrixAt(i, M); fRods.setColorAt(i++, RODCOL[f]);
-    for (const e of [a, b]) { M.compose(e, q0, S.set(BALL, BALL, BALL)); fBalls.setMatrixAt(j, M); fBalls.setColorAt(j++, RODCOL[f]); }
+  const { ball: H, tube, swing } = frameSize(n), loose = $('loose').checked;
+  const M = new THREE.Matrix4(), q0 = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), S = new THREE.Vector3(), V = (...x) => new THREE.Vector3(...x);
+  const e = (i, s = 1) => V().setComponent(i, s), all = [fRods, fBalls, ...TRACK_PARTS, ...CAGE_PARTS]; for (const m of all) m.count = 0;
+  const put = (mesh, col) => { mesh.setMatrixAt(mesh.count, M); mesh.setColorAt(mesh.count++, col); return mesh.count - 1; };
+  const sphere = (mesh, p, r, col) => { M.compose(p, q0, S.set(r, r, r)); put(mesh, col); };
+  const cyl = (mesh, a, b, r, col) => { const d = a.clone().sub(b), len = d.length(); M.compose(a.clone().add(b).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(up, d.divideScalar(len)), S.set(r, len, r)); put(mesh, col); };
+  // a slotted cylinder about p, along axis i from -half to half, its slot facing the unit vector x
+  const slot = (mesh, p, i, half, x, k, col) => { M.makeBasis(x, e(i), x.clone().cross(e(i))).scale(S.set(k, 2 * half, k)).setPosition(p); return put(mesh, col); };
+  frame.position.set(...centre); fs.hold = [];
+  for (const { f, P, Q } of frameRods(g, n, loose ? swing * +$('tilt').value : 0, fs.phase)) {
+    const a = V(...P), b = V(...Q); cyl(fRods, a, b, ROD, RODCOL[f]); for (const x of [a, b]) sphere(fBalls, x, BALL, RODCOL[f]);
   }
-  const bar = (axis, len, w, pos, col) => { const s = [w, w, w]; s[axis] = len; M.compose(new THREE.Vector3(...pos), q0, S.set(...s)); fBars.setMatrixAt(k, M); fBars.setColorAt(k++, col); };
+  const cage = {};                                                    // cage edge -> its cylinder
+  for (let d = 0; d < 3; d++) { const p = (d + 1) % 3, q = (d + 2) % 3;
+    // tracks sliding along d: the + tracks of family p end on the two edges at p = +, the - tracks of family q on the two edges at q = -
+    for (const s of [1, -1]) for (const t of [1, -1]) {
+      const pos = e(p, s * H).add(e(q, t * H)), both = s > 0 && t < 0, none = s < 0 && t > 0, mesh = both ? fCage2 : none ? fCage0 : fCage1;
+      const x = both || none ? e(q) : s > 0 ? e(q, -1) : e(p);        // where both sets of tracks meet, the second slot faces -p
+      cage[[d, s, t]] = { mesh, i: slot(mesh, pos, d, H - 0.3, x, BIG, COL.cage), pos, half: H - 0.3, axis: d, x, k: BIG };
+    } }
+  for (const x of [1, -1]) for (const y of [1, -1]) for (const z of [1, -1]) sphere(fNodes, V(x * H, y * H, z * H), NODE, COL.cage);
+  const tracks = {}, ends = [];
   for (let f = 0; f < 3; f++) for (const end of [1, -1]) {
     const along = (f + (end > 0 ? 1 : 2)) % 3, slide = 3 - f - along, col = TRACKCOL[along];   // the colour of the axis the track lies along
     const rows = end > 0 ? n + 1 : n;
-    for (let t = 0; t < rows; t++) for (const s of [1, -1]) {
-      const pos = [0, 0, 0]; pos[f] = end * seat; pos[slide] = (t - (rows - 1) / 2) * g.a[slide];
-      const edge = pos.slice(); edge[slide] += s * (GAP + BAR / 2); bar(along, 2 * rail, BAR, edge, col);          // the two bars of the track
-      const sl = pos.slice(); sl[along] = s * rail; const lo = seat - BAR / 2 - 0.02, hi = rail + 0.08; sl[f] = end * (lo + hi) / 2; const w = [0, 0, 0]; w[f] = hi - lo; w[along] = 0.2; w[slide] = 0.4;
-      M.compose(new THREE.Vector3(...sl), q0, S.set(...w)); fBars.setMatrixAt(k, M); fBars.setColorAt(k++, col);  // the slider on each frame edge
-    }
-  }
-  let e = 0; for (let ax = 0; ax < 3; ax++) for (const s of [1, -1]) for (const t of [1, -1]) {
-    const pos = [0, 0, 0]; pos[(ax + 1) % 3] = s * rail; pos[(ax + 2) % 3] = t * rail;
-    S.set(0.1, 0.1, 0.1).setComponent(ax, 2 * rail + 0.1); fCage.setMatrixAt(e, M.compose(new THREE.Vector3(...pos), q0, S)); fCage.setColorAt(e++, COL.cage);
-  }
-  fRods.count = i; fBalls.count = j; fBars.count = k; fCage.count = e;
-  fCage.visible = $('showCage').checked;
-  for (const m of [fBars, fCage]) { const o = +$('frOpacity').value; m.material.opacity = o; if (m.material.transparent !== o < 1) { m.material.transparent = o < 1; m.material.needsUpdate = true; } }
-  for (const m of [fRods, fBalls, fBars, fCage]) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
+    for (let t = 0; t < rows; t++) {
+      const pos = e(f, end * H).add(e(slide, (t - (rows - 1) / 2) * g.a[slide])), x = e(f, -end);   // the slot faces the lattice
+      tracks[[f, end, t]] = { mesh: fTubes, i: slot(fTubes, pos, along, tube, x, 1, col), pos, half: tube, axis: along, x, k: 1 };
+      for (const s of [1, -1]) {
+        const at = l => pos.clone().add(e(along, s * l)); cyl(fStems, at(tube), at(tube + 0.03), OUTER, col); cyl(fStems, at(tube), at(H), BIG * ROD, col); sphere(fEnds, at(H), BIG * BALL, col);
+        const key = [0, 0]; key[(f - slide + 2) % 3] = end; key[(along - slide + 2) % 3] = s; ends.push(cage[[slide, ...key]]);
+      }
+    } }
+  for (let f = 0; f < 3; f++) for (let m = 0; m < n; m++) for (let h = 0; h <= n; h++) fs.hold.push(tracks[[f, 1, h]], tracks[[f, -1, m]]);
+  fs.hold.push(...ends);
+  for (const m of all) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
+  for (const m of [...TRACK_PARTS, ...CAGE_PARTS]) { const o = +$('frOpacity').value; m.material.opacity = o; if (m.material.transparent !== o < 1) { m.material.transparent = o < 1; m.material.needsUpdate = true; } }
+  for (const m of CAGE_PARTS) m.visible = $('showCage').checked;
   fRods.visible = $('showRods').checked;
 }
 
-// ---------- close-up of one rod end: a second camera on the same scene, following the chosen ball ----------
+// ---------- close-up of one ball, on a rod end or a track end: a second camera on the same scene, following the ball ----------
 const ins = { renderer: null, camera: new THREE.PerspectiveCamera(32, 1, 0.01, 100), controls: null, key: '', at: new THREE.Vector3(), dirty: false };
-function insBall() {                                                  // the ball's place in the scene, and the axis it belongs to
-  const k = 2 * +$('insRod').value + +$('insEnd').value, m = new THREE.Matrix4(); if (k >= fBalls.count) return null;
-  fBalls.getMatrixAt(k, m); return new THREE.Vector3().setFromMatrixPosition(m).add(frame.position).applyMatrix4(world.matrix);
+function insBall(k = insIndex()) {                                                  // the ball's place in the scene, and the axis it belongs to
+  const rodEnd = k < fBalls.count, m = new THREE.Matrix4(); if (k >= fs.hold.length) return null;
+  (rodEnd ? fBalls : fEnds).getMatrixAt(rodEnd ? k : k - fBalls.count, m); return new THREE.Vector3().setFromMatrixPosition(m).add(frame.position).applyMatrix4(world.matrix);
 }
-function insFill() {
-  const n = nCells(), sel = $('insRod'), old = sel.value; if (sel.options.length === 3 * n * (n + 1)) return; sel.innerHTML = '';
-  for (let k = 0; k < 3 * n * (n + 1); k++) { const o = document.createElement('option'); o.value = k; o.textContent = `${'xyz'[Math.floor(k / (n * (n + 1)))]}-rod ${k % (n * (n + 1)) + 1}`; sel.appendChild(o); }
+function insIndex() { return 2 * +$('insRod').value + +$('insEnd').value; }
+function insFill() {                                                  // rods, then tracks, in the order of fs.hold
+  const n = nCells(), sel = $('insRod'), old = sel.value; if (sel.options.length === 3 * n * (n + 1) + 3 * (2 * n + 1)) return; sel.innerHTML = '';
+  const addTo = t => { const o = document.createElement('option'); o.value = sel.options.length; o.textContent = t; sel.appendChild(o); };
+  for (const x of 'xyz') for (let k = 1; k <= n * (n + 1); k++) addTo(`${x}-rod ${k}`);
+  for (let f = 0; f < 3; f++) for (const end of [1, -1]) for (let t = 1; t <= (end > 0 ? n + 1 : n); t++) addTo(`${'xyz'[(f + (end > 0 ? 1 : 2)) % 3]}-track ${t} (${'xyz'[f]}${end > 0 ? '+' : '\u2212'})`);
   sel.value = +old < sel.options.length && old !== '' ? old : 0;
 }
 function insUpdate() {
@@ -536,20 +570,25 @@ function insUpdate() {
   }
   insFill();
   const p = insBall(), key = `${$('insRod').value},${$('insEnd').value},${nCells()}`; if (!p) return;
-  if (key !== ins.key) {                                              // a new end: look nearly along the track, so the rod is seen passing between the bars
-    const f = Math.floor(+$('insRod').value / (nCells() * (nCells() + 1))), end = $('insEnd').value === '0' ? 1 : -1, d = [0, 0, 0];
-    d[f] = 0.12 * end; d[(f + (end > 0 ? 1 : 2)) % 3] = 1; d[(f + (end > 0 ? 2 : 1)) % 3] = 0.42;
-    ins.camera.position.copy(p).add(new THREE.Vector3(...d).normalize().multiplyScalar(2)); ins.key = key;
-    $('insNote').textContent = `Ball \u00d8 ${(2 * BALL).toFixed(2)}, rod \u00d8 ${(2 * ROD).toFixed(2)}, gap ${(2 * GAP).toFixed(2)} (triangle edge 2.45). Drag to turn, scroll or pinch to zoom.`;
+  if (key !== ins.key) {                                              // a new ball: look nearly along the cylinder that holds it, into the cut end
+    const { axis, x, k } = fs.hold[insIndex()], side = x.clone().cross(new THREE.Vector3().setComponent(axis, 1));
+    ins.camera.position.copy(p).add(new THREE.Vector3().setComponent(axis, 1).addScaledVector(side, 0.45).addScaledVector(x, 0.25).normalize().multiplyScalar(2 * k)); ins.key = key;
+    const mm = r => (2 * k * r).toFixed(2);
+    $('insNote').textContent = `Ball \u00d8 ${mm(BALL)} in a bore \u00d8 ${mm(BORE)}; ${k > 1 ? 'stem' : 'rod'} \u00d8 ${mm(ROD)} in a slot ${mm(BORE * Math.sin(SLOT / 2))} wide (triangle edge 2.45). Drag to turn, scroll or pinch to zoom.`;
   } else ins.camera.position.add(p).sub(ins.at);                      // the same end: move with the ball
   ins.at.copy(p); ins.controls.target.copy(p); ins.controls.update(); ins.dirty = true;
 }
 function insResize() { const r = $('insPane').getBoundingClientRect(); if (!r.width || !r.height) return;
   ins.renderer.setSize(r.width, r.height, false); ins.camera.aspect = r.width / r.height; ins.camera.updateProjectionMatrix(); ins.dirty = true; }
+const h0 = () => fs.hold[insIndex()] ? fs.hold[insIndex()].k : 1;
 function insRender() { ins.dirty = false; if (!ins.renderer || $('inspector').hidden) return;
   const d = ins.camera.position.distanceTo(ins.at), far = d + Math.max(2, 1.5 * d);
   ins.camera.far = far; ins.camera.updateProjectionMatrix();
-  scene.fog = new THREE.Fog(css('--view'), d + 0.3, far); ins.renderer.render(scene, ins.camera); scene.fog = null; }   // what lies well behind the ball fades out
+  const h = $('insCut').checked && fs.hold[insIndex()], whole = new THREE.Matrix4();   // cut open: this view alone draws the cylinder only as far as the ball
+  if (h) { h.mesh.getMatrixAt(h.i, whole); const c = h.pos.getComponent(h.axis), to = ins.at.clone().applyMatrix4(world.matrix.clone().invert()).sub(frame.position).getComponent(h.axis), half = (to - c + h.half) / 2;
+    const m = whole.clone(), at = new THREE.Vector3().setFromMatrixPosition(whole).setComponent(h.axis, to - half); m.scale(new THREE.Vector3(1, half / h.half, 1)).setPosition(at); h.mesh.setMatrixAt(h.i, m); h.mesh.instanceMatrix.needsUpdate = true; }
+  scene.fog = new THREE.Fog(css('--view'), d + 0.3 * h0(), far); ins.renderer.render(scene, ins.camera); scene.fog = null;
+  if (h) { h.mesh.setMatrixAt(h.i, whole); h.mesh.instanceMatrix.needsUpdate = true; } }   // what lies well behind the ball fades out
 function insZoom(q) { ins.camera.position.sub(ins.at).multiplyScalar(q).clampLength(0.45, 14).add(ins.at); ins.controls.update(); ins.dirty = true; }
 function insShow(on) { $('inspect').checked = on; $('inspect').dispatchEvent(new Event('input')); }
 
@@ -829,7 +868,7 @@ function modeTick(dt) {
 }
 function fitCamera() {
   const g = cellGeom(), n = nCells(), side = $('trueSize').checked ? Math.max(...g.a) : 2.4, held = $('tracks').checked && !ms.active;
-  const c = new THREE.Vector3(1, 1, 1).multiplyScalar(held ? 0 : (n - 1) / 2 * side), R = held ? 1.8 * frameSize(n).rail : 0.87 * n * side + 0.5;
+  const c = new THREE.Vector3(1, 1, 1).multiplyScalar(held ? 0 : (n - 1) / 2 * side), R = held ? 1.8 * (frameSize(n).ball + 0.15) : 0.87 * n * side + 0.5;
   controls.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(1.0, 0.82, 0.72).normalize().multiplyScalar(R / Math.sin(camera.fov * Math.PI / 360) * 1.05));
   camera.near = R / 50; camera.far = R * 20; camera.updateProjectionMatrix(); controls.update();
 }
@@ -847,7 +886,7 @@ function hud(g) {
        `jitterbug: ${name || '&mdash;'}   <span class="dim">co-jitterbug (u&rarr;&frac12;&minus;u):</span> ${coName || '&mdash;'}`];
   if ($('tracks').checked) { const n = nCells();
     lines.push(`rods ${n * (n + 1)} per direction, rows ${free ? g.a.map(x => x.toFixed(3)).join(', ') : g.a[0].toFixed(3)} apart   nearest rods at right angles ${free ? g.a.map(x => (x / 2).toFixed(3)).join(', ') : (g.a[0] / 2).toFixed(3)} apart`,
-      `<span class="dim">${$('loose').checked ? 'lattice removed: each rod tilts two ways, one at each end' : n === 1 ? 'one cell: 6 internal freedoms, and the rods can drift out of square' : `${n}&times;${n}&times;${n} block: 3 internal freedoms (one per rod direction), and no turning against the frame`}</span>`); }
+      `<span class="dim">${$('loose').checked ? 'lattice removed: each rod tilts two ways, one at each end' : n === 1 ? 'one cell: 6 internal freedoms, and the rods can drift out of square' : `${n}&times;${n}&times;${n} block: 3 internal freedoms (one per rod direction), and no turning against the frame beyond the play of the balls`}</span>`); }
   $('hud').innerHTML = lines.join('<br>');
 }
 
@@ -882,13 +921,16 @@ $('insIn').onclick = () => insZoom(0.75); $('insOut').onclick = () => insZoom(1 
     box.style.left = Math.max(0, Math.min(vp.clientWidth - box.offsetWidth, e.clientX - g0[0])) + 'px'; box.style.top = Math.max(0, Math.min(vp.clientHeight - bar.offsetHeight, e.clientY - g0[1])) + 'px'; });
   for (const t of ['pointerup', 'pointercancel']) bar.addEventListener(t, () => { g0 = null; });
 }
-{ // a click (not a drag) on a ball in the main view opens it in the close-up
+{ // a click (not a drag) on a track or the cage in the main view opens the nearest ball in the close-up
   let d0 = null; const cv = renderer.domElement, ray = new THREE.Raycaster();
   cv.addEventListener('pointerdown', e => { d0 = [e.clientX, e.clientY]; });
   cv.addEventListener('click', e => { if (!frame.visible || !d0 || Math.hypot(e.clientX - d0[0], e.clientY - d0[1]) > 4) return;
     const b = cv.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2(2 * (e.clientX - b.left) / b.width - 1, 1 - 2 * (e.clientY - b.top) / b.height), camera);
-    fBalls.computeBoundingSphere(); const hit = ray.intersectObject(fBalls)[0]; if (!hit) return;
-    insFill(); $('insRod').value = hit.instanceId >> 1; $('insEnd').value = hit.instanceId & 1; insShow(true); });
+    const parts = [fBalls, ...TRACK_PARTS, ...CAGE_PARTS].filter(m => m.visible && m.count); for (const m of parts) m.computeBoundingSphere();
+    const hit = ray.intersectObjects(parts)[0]; if (!hit) return;
+    const inside = h => h.mesh === hit.object && h.i === hit.instanceId, some = fs.hold.some(inside);
+    let k = 0, best = Infinity; for (let i = 0; i < fs.hold.length; i++) if (!some || inside(fs.hold[i])) { const d = insBall(i).distanceTo(hit.point); if (d < best) { best = d; k = i; } }   // the balls are mostly hidden: take the nearest in the cylinder clicked
+    insFill(); $('insRod').value = k >> 1; $('insEnd').value = k & 1; insShow(true); });
 }
 $('coloursReset').onclick = () => { for (const i of COLOUR_IDS) $(i).value = $(i).defaultValue; sync(); saveColours(); };
 $('reset').onclick = fitCamera;
@@ -928,7 +970,7 @@ else renderer.setAnimationLoop(now => {
 sync(); fitCamera();
 controls.addEventListener('change', () => { dirty = true; });
 { const el = document.getElementById('status'); if (el) el.remove(); }
-window.__flower = { cellPts, edgeSq, solveFree, cubicCell, FACES, FACE_SENSE, st, rebuild, analyseBlock, ms, frameRods, frameSize, fs, fRods, fBalls, fBars, fCage, edges, axes, COL, beads, world, camera, controls, ins };
+window.__flower = { cellPts, edgeSq, solveFree, cubicCell, FACES, FACE_SENSE, st, rebuild, analyseBlock, ms, frameRods, frameSize, fs, fRods, fBalls, fTubes, fStems, fEnds, fCage0, fCage1, fCage2, fNodes, SIZES: { BALL, ROD, BORE, OUTER, SLOT, BIG, NODE }, edges, axes, COL, beads, world, camera, controls, ins };
 </script>
 </body>
 </html>

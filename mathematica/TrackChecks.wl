@@ -44,20 +44,35 @@ Module[{sys = system[2, 0.13, "perpendicular", {1}], s}, s = flCellSides[sys, wa
 Module[{sys = system[2, 0.13, "perpendicular", {1, 2}], s}, s = flCellSides[sys, walk[sys, 0.05, 20]["x"]];
   check[Row[{"45 degree tracks on two families: all sides equal after a walk ", s}], {Max[s] - Min[s] < 10^-8, Abs[s[[1]] - flCubicGeometry[0.13]["a"][[1]]] > 10^-3}, {True, True}]];
 
-(* the drawn rod ends (section 4.5): the rod fits the gap and the ball does not; at the largest swing no ball is pulled past the edges it rides on *)
-check["rod < gap < ball", OrderedQ[flRodEndSizes /@ {"rod", "halfGap", "ball"}], True];
-Do[Module[{g = flCubicGeometry[0.25], size, s = flRodEndSizes, worst}, size = flFrameSize[g, n];
-   worst = Min@Table[Min[rod[[2, rod[[1]]]], -rod[[3, rod[[1]]]]], {ph, 0., 60., 0.5}, {rod, flFrameRods[g, n, 0.5, ph]}];
-   check[Row[{n, "^3 frame: least clearance of a ball from its seat (", worst - (size["ball"] - size["slack"]), ") is not negative"}], worst - (size["ball"] - size["slack"]) >= 0, True]], {n, 1, 4}];
+(* the drawn rod ends (section 4.5): at rest and at the largest swing every ball stays inside its cylinder, and every rod inside its slot *)
+Module[{s = flRodEndSizes}, check["rod < slot < ball < bore, and end ball wider than the track", {OrderedQ[{s["rod"], s["bore"] Sin[s["slot"]/2], s["ball"], s["bore"]}], s["big"] s["ball"] > s["bore"] + s["wall"]}, {True, True}]];
+Do[Module[{g = flCubicGeometry[u], size, s = flRodEndSizes, cyl, out = {}, hold, x, z, half, p, q, t, lat, stretch},
+   size = flFrameSize[g, n]; cyl = flFrameCylinders[g, n]["tracks"];
+   Do[Do[{p, q} = If[end > 0, rod[[{2, 3}]], rod[[{3, 2}]]];
+      hold = First@MinimalBy[Select[cyl, #["family"] == rod[[1]] && #["end"] == end &], Norm[Delete[p - #["centre"], {{#["axis"]}}]] &];
+      x = First[hold["slots"]]; z = 6 - hold["axis"] - rod[[1]];
+      AppendTo[out, {flRodEndPlay - Norm[Delete[p - hold["centre"], {{hold["axis"]}}]],            (* play left *)
+        hold["half"] - s["ball"] - Abs[(p - hold["centre"])[[hold["axis"]]]],                       (* room to the end of the track *)
+        Min@Table[t = (r Cos[s["slot"]/2] - (p - hold["centre"]).x)/((q - p).x); lat = Abs[(p - hold["centre"] + t (q - p))[[z]]];
+          stretch = Norm[(q - p)[[{rod[[1]], z}]]]/Abs[(q - p)[[rod[[1]]]]]; r Sin[s["slot"]/2] - lat - stretch s["rod"], {r, {s["bore"], s["bore"] + s["wall"]}}]}],  (* rod to slot edge *)
+     {end, {1, -1}}], {w, {0, size["swing"]}}, {ph, 0., 30., 1.5}, {rod, flFrameRods[g, n, w, ph]}];
+   check[Row[{n, "^3 frame, u = ", u, ": least play, room and slot clearance ", Min /@ Transpose[out], " are not negative"}], Min[out] > -10^-9, True]], {n, 1, 4}, {u, {0., 0.25}}];
+(* the cage: slots an edge needs, and room for the balls that share it *)
+Do[Module[{g = flCubicGeometry[u], H, cyl, edges, users}, H = flFrameSize[g, n]["ball"]; cyl = flFrameCylinders[g, n];
+   users = Function[edge, Flatten[Table[With[{p = tr["centre"] + side H UnitVector[3, tr["axis"]]}, If[Norm[Delete[p - edge["centre"], {{edge["axis"]}}]] < 10^-9, {{(p - edge["centre"])[[edge["axis"]]], -side UnitVector[3, tr["axis"]]}}, {}]], {tr, cyl["tracks"]}, {side, {1, -1}}], 2]];
+   edges = {Sort[#["slots"]], Sort[Union[users[#][[All, 2]]]], Sort[users[#][[All, 1]]]} & /@ cyl["cage"];
+   check[Row[{n, "^3 cage, u = ", u, ": slots match the tracks, slots per edge, balls apart"}],
+    {AllTrue[edges, #[[1]] === #[[2]] &], Sort[Length /@ edges[[All, 1]]], Min[Differences /@ Select[edges[[All, 3]], Length[#] > 1 &]] > 2 flRodEndSizes["big"] flRodEndSizes["ball"]},
+    {True, {0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2, 2}, True}]], {n, 1, 4}, {u, {0., 0.25}}];
 
 (* colours: flTone leaves a colour alone at {1, 1}, and agrees with the page's values elsewhere; every track has the colour of its axis *)
 check["flTone {1, 1}", Max[Abs[(List @@ flTone[#, {1, 1}]) - N[List @@ #]] & /@ Join[flRodColors, flTrackColors, {flCageColor, flWarm}]], 0., 10^-9];
 check["flTone against the page: greys", Round[255 (List @@@ {flTone[flTrackColors[[1]], {1.5, 0}], flTone[flWarm, {1, 0}], flTone[flCageColor, {1.5, 0}]})], {{219, 219, 219}, {130, 130, 130}, {212, 212, 212}}, 1];
-Module[{groups, axisOf, longest}, 
+Module[{groups, axisOf, along},
   axisOf[c_] := FirstPosition[flTrackColors, t_ /; Max[Abs[N[List @@ t - List @@ c]]] < 10^-6, {0}, {1}, Heads -> False][[1]];  (* 0 for the cage *)
-  longest[Cuboid[p_, q_]] := First@Ordering[Abs[q - p], -1];
-  groups = Cases[flRodFrame[flCubicGeometry[0.25], 2], {c_RGBColor, b_List} /; ! FreeQ[b, Cuboid] :> {axisOf[c], longest[First@Cases[b, _Cuboid, Infinity]]}, Infinity];
-  check["the six sets of tracks have the colour of the axis they lie along", Sort[Select[groups, First[#] > 0 &]], {{1, 1}, {1, 1}, {2, 2}, {2, 2}, {3, 3}, {3, 3}}]];
+  along[b_] := First@Ordering[Abs[Subtract @@ First@Cases[b, Cylinder[p_, _] :> p, Infinity]], -1];                           (* the direction of a track's stem *)
+  groups = Cases[flRodFrame[flCubicGeometry[0.25], 2], {c_RGBColor, b__} /; ! FreeQ[{b}, Polygon] && ! FreeQ[{b}, Cylinder] :> {axisOf[c], along[{b}]}, Infinity];
+  check["the 15 tracks have the colour of the axis they lie along", Sort[groups], Sort@Flatten[ConstantArray[{#, #}, 5] & /@ {1, 2, 3}, 1]]];
 
 (* rod tilt from bead play, for no tracks, one end, perpendicular, parallel, crossed *)
 tilts = <|{2, 0.1} -> {1.4622, 1.1394, 0.6519, 1.0206, 0.4527}, {2, 0.199} -> {0.8075, 0.6933, 0.4799, 0.5636, 0.3039}, {2, 0.4} -> {0.9440, 0.5281, 0.4035, 0.3928, 0.2577},
