@@ -573,7 +573,8 @@ Options[flRodFrame] = {"cage" -> True, "latticeTone" -> {1, 1}, "frameTone" -> {
 flRodFrame[g_Association, n_Integer, tilt : (_?NumericQ) : 0, phase : (_?NumericQ) : 0, OptionsPattern[]] := Module[{s = flRodEndSizes, H = flFrameSize[g, n]["ball"], cyl = flFrameCylinders[g, n], rodCols, trackCols},
   rodCols = Replace[OptionValue["rodColors"], Automatic :> flRodColors]; trackCols = Replace[OptionValue["trackColors"], Automatic :> flTrackColors];
   {EdgeForm[], ({rodCols[[#[[1]]]], Cylinder[{#[[2]], #[[3]]}, s["rod"]], Sphere[{#[[2]], #[[3]]}, s["ball"]]} & /@ flFrameRods[g, n, tilt, phase]) /. c_RGBColor :> flTone[c, OptionValue["latticeTone"]],
-   {Opacity[OptionValue["frameOpacity"]], {trackCols[[#["axis"]]], flSlottedCylinder[#], flTrackEnd[#, H, 1], flTrackEnd[#, H, -1]} & /@ cyl["tracks"],
+   (* never quite opaque: in a scene with nothing transparent the renderer's coarser depth test lets the balls show through the walls *)
+   {Opacity[Min[OptionValue["frameOpacity"], 0.999]], {trackCols[[#["axis"]]], flSlottedCylinder[#], flTrackEnd[#, H, 1], flTrackEnd[#, H, -1]} & /@ cyl["tracks"],
      If[OptionValue["cage"], {flCageColor, flSlottedCylinder /@ cyl["cage"], Sphere[H Tuples[{1, -1}, 3], s["corner"]]}, {}]} /. c_RGBColor :> flTone[c, OptionValue["frameTone"]]}];
 (* a ball at p on a rod or stem that leaves towards "away", in the cylinder cyl, cut open at the ball; the rest is drawn only as far as the box *)
 flBallDetail[cyl_, p_, away_, {ballColor_, tubeColor_}, w_, cut_, size_] := Module[{s = flRodEndSizes, k = cyl["scale"], e = N@IdentityMatrix[3], i = cyl["axis"], c, out = cyl["slots"][[1]]},
