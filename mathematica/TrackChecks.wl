@@ -44,6 +44,12 @@ Module[{sys = system[2, 0.13, "perpendicular", {1}], s}, s = flCellSides[sys, wa
 Module[{sys = system[2, 0.13, "perpendicular", {1, 2}], s}, s = flCellSides[sys, walk[sys, 0.05, 20]["x"]];
   check[Row[{"45 degree tracks on two families: all sides equal after a walk ", s}], {Max[s] - Min[s] < 10^-8, Abs[s[[1]] - flCubicGeometry[0.13]["a"][[1]]] > 10^-3}, {True, True}]];
 
+(* the drawn rod ends (section 4.5): the rod fits the gap and the ball does not; at the largest swing no ball is pulled past the edges it rides on *)
+check["rod < gap < ball", OrderedQ[flRodEndSizes /@ {"rod", "halfGap", "ball"}], True];
+Do[Module[{g = flCubicGeometry[0.25], size, s = flRodEndSizes, worst}, size = flFrameSize[g, n];
+   worst = Min@Table[Min[rod[[2, rod[[1]]]], -rod[[3, rod[[1]]]]], {ph, 0., 60., 0.5}, {rod, flFrameRods[g, n, 0.5, ph]}];
+   check[Row[{n, "^3 frame: least clearance of a ball from its seat (", worst - (size["ball"] - size["slack"]), ") is not negative"}], worst - (size["ball"] - size["slack"]) >= 0, True]], {n, 1, 4}];
+
 (* rod tilt from bead play, for no tracks, one end, perpendicular, parallel, crossed *)
 tilts = <|{2, 0.1} -> {1.4622, 1.1394, 0.6519, 1.0206, 0.4527}, {2, 0.199} -> {0.8075, 0.6933, 0.4799, 0.5636, 0.3039}, {2, 0.4} -> {0.9440, 0.5281, 0.4035, 0.3928, 0.2577},
    {3, 0.1} -> {0.5755, 0.3039, 0.2236, 0.2250, 0.1353}, {3, 0.199} -> {0.3357, 0.2496, 0.1886, 0.1892, 0.1188}, {3, 0.4} -> {0.2400, 0.2245, 0.1728, 0.1742, 0.1118}|>;

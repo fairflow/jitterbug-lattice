@@ -510,30 +510,39 @@ flModeLabel[an_Association, k_Integer, follow_: None] := Module[{md = an["modes"
 
 
 (* ::Text:: *)
-(*flRodFrame[g, n, tilt, phase] draws the page's rod-end tracks for the perpendicular arrangement of section 3.4, at true size and centred on the block: the ball-ended rods, the tracks (each a channel drawn as its two sides, with the ball between them) and the fixed cubic frame along whose edges the tracks slide. With tilt > 0 each rod is swung the two ways the tracks leave free when the lattice is absent: along b at its + end and along c at its - end, keeping its length. flFrameRods gives {family, + ball, - ball} for every rod. In flScene the option "tracks" -> True adds the frame (and sets true size), "loose" -> True leaves the lattice out, and "tilt" and "phase" set the swing.*)
+(*flRodFrame[g, n, tilt, phase] draws the page's rod-end tracks for the perpendicular arrangement of section 3.4, at true size and centred on the block: the ball-ended rods, the tracks and the fixed cubic frame along whose edges the tracks slide. A track is two parallel bars: the rod passes between them, and the ball, wider than the gap, rides on their outer edges, so the rod cannot be pulled through. The bars leave the balls a slack flFrameSize[g, n]["slack"] along the rod, because a tilted rod reaches less far between the two faces; its sizes are flRodEndSizes. With tilt > 0 each rod is swung the two ways the tracks leave free when the lattice is absent: along b at its + end and along c at its - end, keeping its length. flFrameRods gives {family, + ball, - ball} for every rod. flRodEndDetail[g, n, k, end] is the page's close-up of one rod end: rod k in the order of flFrameRods, end 1 or -1, with the option "width" for the zoom. In flScene the option "tracks" -> True adds the frame (and sets true size), "loose" -> True leaves the lattice out, and "tilt" and "phase" set the swing.*)
 
 
 (* ::Input::Initialization:: *)
+flRodEndSizes = <|"ball" -> 0.14, "rod" -> 0.035, "halfGap" -> 0.07, "bar" -> 0.08|>;  (* ball and rod radii, half the gap between the bars, bar thickness *)
 flFrameSize[g_Association, n_Integer] := With[{reach = If[KeyExistsQ[g, "t"], flTrackReach[n], n Sqrt[6.]]},  (* a cell side is at most 4, or 2 Sqrt[6] when the families slide separately *)
-  <|"ball" -> reach + 0.7, "rail" -> reach + 0.9|>];
+  With[{ball = reach + 0.7, s = flRodEndSizes}, With[{slack = 0.5/(4 ball)},
+    (* plane of the ball centres; frame edges; slack along the rod; middle of the bars, whose outer edges touch a ball pulled in by the slack *)
+    <|"ball" -> ball, "rail" -> ball + 0.2, "slack" -> slack, "seat" -> ball - slack - Sqrt[s["ball"]^2 - s["halfGap"]^2] - s["bar"]/2|>]]];
 flFrameRods[g_Association, n_Integer, tilt_: 0, phase_: 0] := Module[{a = g["a"], ball = flFrameSize[g, n]["ball"], k = -1, b, c, y, z, db, dc},
   Flatten[Table[b = Mod[f + 1, 3, 1]; c = Mod[f + 2, 3, 1]; y = (m - (n - 1)/2) a[[b]]; z = (h - n/2) a[[c]]; k++;
     db = tilt Sin[phase (1 + 0.13 Mod[k, 4]) + 2.4 k]; dc = tilt Sin[phase (1.1 + 0.11 Mod[k, 3]) + 1.7 k + 1];
     {f, ball UnitVector[3, f] + (y + db) UnitVector[3, b] + z UnitVector[3, c],
      (ball - Sqrt[4 ball^2 - db^2 - dc^2]) UnitVector[3, f] + y UnitVector[3, b] + (z + dc) UnitVector[3, c]},
     {f, 3}, {m, 0, n - 1}, {h, 0, n}], 2]];
-flRodFrame[g_Association, n_Integer, tilt_: 0, phase_: 0] := Module[{a = g["a"], size = flFrameSize[g, n], ball, rail, r = 0.14, steel = RGBColor["#8b97a3"], box, tracks, edges},
-  {ball, rail} = {size["ball"], size["rail"]};
+flRodFrame[g_Association, n_Integer, tilt_: 0, phase_: 0] := Module[{a = g["a"], size = flFrameSize[g, n], s0 = flRodEndSizes, rail, seat, lo, hi, steel = RGBColor["#8b97a3"], box, tracks, edges},
+  {rail, seat} = {size["rail"], size["seat"]}; lo = seat - s0["bar"]/2 - 0.02; hi = rail + 0.08;  (* a slider reaches from the bars to the frame edge *)
   box[centre_, widths_] := Cuboid[centre - widths/2, centre + widths/2];
   tracks = Table[Module[{along = Mod[f + If[end > 0, 1, 2], 3, 1], slide, rows = If[end > 0, n + 1, n], e},
      slide = 6 - f - along; e = IdentityMatrix[3];
-     {Blend[{flRodColors[[f]], steel}, 0.45], Table[With[{p = end ball e[[f]] + (t - (rows - 1)/2) a[[slide]] e[[slide]]},
-        {box[p + s (r + 0.04) e[[slide]], 2 rail e[[along]] + 0.08 (e[[f]] + e[[slide]])],                                     (* a side of the channel *)
-         box[p + s rail e[[along]] + end (rail - 0.06 - ball) e[[f]], 0.2 e[[f]] + 0.2 e[[along]] + 0.5 e[[slide]]]}],         (* the slider on a frame edge *)
+     {Blend[{flRodColors[[f]], steel}, 0.45], Table[With[{p = (t - (rows - 1)/2) a[[slide]] e[[slide]]},
+        {box[p + end seat e[[f]] + s (s0["halfGap"] + s0["bar"]/2) e[[slide]], 2 rail e[[along]] + s0["bar"] (e[[f]] + e[[slide]])],   (* a bar of the track *)
+         box[p + end (lo + hi)/2 e[[f]] + s rail e[[along]], (hi - lo) e[[f]] + 0.2 e[[along]] + 0.4 e[[slide]]]}],                    (* the slider on a frame edge *)
        {t, 0, rows - 1}, {s, {1, -1}}]}], {f, 3}, {end, {1, -1}}];
   edges = Table[With[{e = IdentityMatrix[3]}, box[s rail e[[Mod[f + 1, 3, 1]]] + t rail e[[Mod[f + 2, 3, 1]]], (2 rail + 0.1) e[[f]] + 0.1 (1 - e[[f]])]],
     {f, 3}, {s, {1, -1}}, {t, {1, -1}}];
-  {EdgeForm[], {flRodColors[[#[[1]]]], Tube[{#[[2]], #[[3]]}, 0.035], Sphere[{#[[2]], #[[3]]}, r]} & /@ flFrameRods[g, n, tilt, phase], tracks, {steel, edges}}];
+  {EdgeForm[], {flRodColors[[#[[1]]]], Tube[{#[[2]], #[[3]]}, s0["rod"]], Sphere[{#[[2]], #[[3]]}, s0["ball"]]} & /@ flFrameRods[g, n, tilt, phase], tracks, {steel, edges}}];
+Options[flRodEndDetail] = {"width" -> 0.6, "tilt" -> 0, "phase" -> 0, ImageSize -> 360};
+flRodEndDetail[g_Association, n_Integer, k_Integer: 1, end : (1 | -1) : 1, OptionsPattern[]] := Module[
+  {rod = flFrameRods[g, n, 0.5 OptionValue["tilt"], OptionValue["phase"]][[k]], f, along, p, w = OptionValue["width"], e = IdentityMatrix[3]},
+  f = rod[[1]]; along = Mod[f + If[end > 0, 1, 2], 3, 1]; p = If[end > 0, rod[[2]], rod[[3]]];
+  Graphics3D[flRodFrame[g, n, 0.5 OptionValue["tilt"], OptionValue["phase"]], PlotRange -> Transpose[{p - w, p + w}], PlotRangePadding -> None, Boxed -> False,
+   Lighting -> "Neutral", ViewPoint -> 3 (e[[along]] + 0.42 e[[6 - f - along]] + 0.12 end e[[f]]), ImageSize -> OptionValue[ImageSize]]];
 
 
 (* ::Subsection:: *)

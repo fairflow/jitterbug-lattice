@@ -36,6 +36,18 @@ h1 small{font-weight:400;color:var(--muted);font-size:13px;margin-left:6px}
 .hud{font:12px/1.55 var(--f-mono);padding:2px 0 8px;overflow-x:auto;white-space:nowrap}
 .readout .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted);padding:0 0 9px}
 .hud .dim{color:var(--muted)}
+/* Close-up of one rod end: floats over the view, dragged by its header, resized from its corner */
+.inspect{position:absolute;top:10px;right:10px;width:300px;height:320px;min-width:220px;min-height:200px;max-width:100%;max-height:100%;display:flex;flex-direction:column;
+  resize:both;overflow:hidden;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 6px 24px rgba(0,0,0,.22)}
+.inspect[hidden]{display:none}
+.inspect .bar{display:flex;align-items:center;gap:6px;padding:5px 6px 5px 10px;cursor:move;touch-action:none;user-select:none;font-weight:600;font-size:13px}
+.inspect .bar span{flex:1}
+.inspect button{min-height:28px;min-width:28px;padding:0 7px;font-size:13px}
+.inspect .pick{display:flex;gap:6px;padding:0 10px 6px;align-items:center}
+.inspect select{flex:1;min-width:0;font-size:12px;padding:3px 4px}
+.inspect .pane{flex:1;min-height:0;position:relative;background:var(--view)}
+.inspect .pane canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+.inspect p{margin:0;padding:5px 14px 7px 10px;font-size:11.5px;color:var(--muted)}
 .status{position:absolute;inset:auto 10px 50% 10px;text-align:center;font-size:14px;color:var(--muted);pointer-events:none}
 .status.fail{color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;pointer-events:auto;max-width:560px;margin:0 auto}
 .sw{display:inline-block;width:11px;height:11px;border-radius:2px;vertical-align:-1px;margin-right:4px}
@@ -73,6 +85,12 @@ select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid va
     </header>
     <div class="viewport" id="vp">
       <div class="status" id="status">Starting the 3D view&hellip;</div>
+      <div class="inspect" id="inspector" role="region" aria-label="Rod-end close-up" hidden>
+        <div class="bar" id="insBar"><span>Rod end</span><button id="insIn" title="Zoom in" aria-label="Zoom in">+</button><button id="insOut" title="Zoom out" aria-label="Zoom out">&minus;</button><button id="insClose" title="Close" aria-label="Close">&times;</button></div>
+        <div class="pick"><select id="insRod" aria-label="Rod"></select><select id="insEnd" aria-label="End"><option value="0">+ end</option><option value="1">&minus; end</option></select></div>
+        <div class="pane" id="insPane"></div>
+        <p id="insNote"></p>
+      </div>
       <noscript><div class="status">This page needs JavaScript to draw the lattice.</div></noscript>
     </div>
     <details class="readout" id="readout">
@@ -103,7 +121,8 @@ select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid va
       <label class="chk"><input type="checkbox" id="tracks"> Rod-end tracks: hold the rod ends in a frame</label>
       <label class="chk"><input type="checkbox" id="loose"> Take the lattice out: show the tilt the tracks leave free</label>
       <div class="row"><label>Tilt</label><input type="range" id="tilt" min="0" max="1" step="0.05" value="0.7"><output id="tiltval">0.70</output></div>
-      <p class="note">Each rod ends in a small ball running in a track, a channel drawn as its two sides with the ball between them. The tracks at one end of the rods are at right angles to those at the other, and they slide along the edges of a fixed frame. Shown at true size. In a block of 2&times;2&times;2 or more the lattice keeps the rods square to each other, and the tracks hold the block square to the frame; a single cell is not held square.</p>
+      <label class="chk"><input type="checkbox" id="inspect"> Inspect a rod end: floating close-up</label>
+      <p class="note">Each rod ends in a small ball running in a track. A track is two parallel bars: the rod passes between them, and the ball, too big for the gap, rides on their outer edges, so the rod cannot be pulled through. With the tracks on, click any ball to see it close up. The tracks at one end of the rods are at right angles to those at the other, and they slide along the edges of a fixed frame. Shown at true size. In a block of 2&times;2&times;2 or more the lattice keeps the rods square to each other, and the tracks hold the block square to the frame; a single cell is not held square.</p>
       <div class="row"><label>Cells / side</label><input type="range" id="n" min="1" max="4" step="1" value="2"><output id="nval">2</output></div>
       <div class="row"><label>Speed</label><input type="range" id="speed" min="0.1" max="2" step="0.1" value="0.6"><output id="speedval">0.6</output></div>
     </details>
@@ -407,12 +426,15 @@ const RODCOL = [COL.blue, COL.yellow, COL.red], STEEL = new THREE.Color('#8b97a3
 const inst = (geo, count, clip) => { const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.2, clippingPlanes: clip ? [clipPlane] : [] }), count);
   m.frustumCulled = false; frame.add(m); return m; };
 // room for the largest block, n = 4: 60 rods, 27 tracks (2 sides and 2 sliders each), 12 frame edges
-const fRods = inst(new THREE.CylinderGeometry(1, 1, 1, 8, 1), 64), fBalls = inst(new THREE.SphereGeometry(1, 16, 12), 128), fBars = inst(new THREE.BoxGeometry(1, 1, 1), 160);
-const BALL = 0.14, FREE_MAX = 2 * Math.sqrt(EDGE2);                  // FREE_MAX: a cell side never exceeds this when the families slide separately
+const fRods = inst(new THREE.CylinderGeometry(1, 1, 1, 16, 1), 64), fBalls = inst(new THREE.SphereGeometry(1, 32, 20), 128), fBars = inst(new THREE.BoxGeometry(1, 1, 1), 160);
+// ball radius, rod radius, half the gap between the two bars of a track, bar thickness (gap wider than the rod, narrower than the ball)
+const BALL = 0.14, ROD = 0.035, GAP = 0.07, BAR = 0.08, FREE_MAX = 2 * Math.sqrt(EDGE2);                  // FREE_MAX: a cell side never exceeds this when the families slide separately
 const fs = { phase: 0 };
 function frameSize(n) {                                              // big enough for the widest state of the motion
   const reach = n * ($('free').checked ? FREE_MAX : 4) / 2;           // outermost rod from the centre
-  return { ball: reach + 0.7, rail: reach + 0.7 + 0.2 };              // plane of the ball centres; edges of the frame
+  const ball = reach + 0.7, slack = 0.5 / (4 * ball);                // a rod tilted as far as the slider allows reaches this much less far
+  // ball: plane of the ball centres; rail: edges of the frame; seat: middle of the bars, their outer edges just touching a ball pulled in by the slack
+  return { ball, rail: ball + 0.2, slack, seat: ball - slack - Math.sqrt(BALL * BALL - GAP * GAP) - BAR / 2 };
 }
 function frameRods(g, n, tilt, phase) {                              // the two ball centres of every rod
   const { ball } = frameSize(n), out = [];
@@ -427,13 +449,13 @@ function frameRods(g, n, tilt, phase) {                              // the two 
   return out;
 }
 function rebuildFrame(g, n, centre) {
-  const { ball, rail } = frameSize(n), loose = $('loose').checked;
+  const { rail, seat } = frameSize(n), loose = $('loose').checked;
   const M = new THREE.Matrix4(), q0 = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), S = new THREE.Vector3();
   frame.position.set(...centre);
   let i = 0, j = 0, k = 0;
   for (const { f, P, Q } of frameRods(g, n, loose ? 0.5 * +$('tilt').value : 0, fs.phase)) {
     const a = new THREE.Vector3(...P), b = new THREE.Vector3(...Q), d = a.clone().sub(b), len = d.length();
-    M.compose(a.clone().add(b).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(up, d.divideScalar(len)), S.set(0.035, len, 0.035));
+    M.compose(a.clone().add(b).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(up, d.divideScalar(len)), S.set(ROD, len, ROD));
     fRods.setMatrixAt(i, M); fRods.setColorAt(i++, RODCOL[f]);
     for (const e of [a, b]) { M.compose(e, q0, S.set(BALL, BALL, BALL)); fBalls.setMatrixAt(j, M); fBalls.setColorAt(j++, RODCOL[f]); }
   }
@@ -442,9 +464,9 @@ function rebuildFrame(g, n, centre) {
     const along = (f + (end > 0 ? 1 : 2)) % 3, slide = 3 - f - along, col = RODCOL[f].clone().lerp(STEEL, 0.45);
     const rows = end > 0 ? n + 1 : n;
     for (let t = 0; t < rows; t++) for (const s of [1, -1]) {
-      const pos = [0, 0, 0]; pos[f] = end * ball; pos[slide] = (t - (rows - 1) / 2) * g.a[slide];
-      const edge = pos.slice(); edge[slide] += s * (BALL + 0.04); bar(along, 2 * rail, 0.08, edge, col);          // the two sides of the channel
-      const sl = pos.slice(); sl[along] = s * rail; sl[f] = end * (rail - 0.06); const w = [0, 0, 0]; w[f] = 0.2; w[along] = 0.2; w[slide] = 0.5;
+      const pos = [0, 0, 0]; pos[f] = end * seat; pos[slide] = (t - (rows - 1) / 2) * g.a[slide];
+      const edge = pos.slice(); edge[slide] += s * (GAP + BAR / 2); bar(along, 2 * rail, BAR, edge, col);          // the two bars of the track
+      const sl = pos.slice(); sl[along] = s * rail; const lo = seat - BAR / 2 - 0.02, hi = rail + 0.08; sl[f] = end * (lo + hi) / 2; const w = [0, 0, 0]; w[f] = hi - lo; w[along] = 0.2; w[slide] = 0.4;
       M.compose(new THREE.Vector3(...sl), q0, S.set(...w)); fBars.setMatrixAt(k, M); fBars.setColorAt(k++, col);  // the slider on each frame edge
     }
   }
@@ -455,6 +477,45 @@ function rebuildFrame(g, n, centre) {
   for (const m of [fRods, fBalls, fBars]) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
   fRods.visible = $('showRods').checked;
 }
+
+// ---------- close-up of one rod end: a second camera on the same scene, following the chosen ball ----------
+const ins = { renderer: null, camera: new THREE.PerspectiveCamera(32, 1, 0.01, 100), controls: null, key: '', at: new THREE.Vector3(), dirty: false };
+function insBall() {                                                  // the ball's place in the scene, and the axis it belongs to
+  const k = 2 * +$('insRod').value + +$('insEnd').value, m = new THREE.Matrix4(); if (k >= fBalls.count) return null;
+  fBalls.getMatrixAt(k, m); return new THREE.Vector3().setFromMatrixPosition(m).add(frame.position).applyMatrix4(world.matrix);
+}
+function insFill() {
+  const n = nCells(), sel = $('insRod'), old = sel.value; if (sel.options.length === 3 * n * (n + 1)) return; sel.innerHTML = '';
+  for (let k = 0; k < 3 * n * (n + 1); k++) { const o = document.createElement('option'); o.value = k; o.textContent = `${'xyz'[Math.floor(k / (n * (n + 1)))]}-rod ${k % (n * (n + 1)) + 1}`; sel.appendChild(o); }
+  sel.value = +old < sel.options.length && old !== '' ? old : 0;
+}
+function insUpdate() {
+  const on = frame.visible && $('inspect').checked; $('inspector').hidden = !on; if (!on) return;
+  if (!ins.renderer) {
+    ins.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    ins.renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); ins.renderer.localClippingEnabled = true; $('insPane').appendChild(ins.renderer.domElement);
+    ins.controls = new OrbitControls(ins.camera, ins.renderer.domElement); ins.controls.enablePan = false; ins.controls.minDistance = 0.45; ins.controls.maxDistance = 14;
+    ins.controls.addEventListener('change', () => { ins.dirty = true; });
+    new ResizeObserver(insResize).observe($('insPane')); insResize();
+  }
+  insFill();
+  const p = insBall(), key = `${$('insRod').value},${$('insEnd').value},${nCells()}`; if (!p) return;
+  if (key !== ins.key) {                                              // a new end: look nearly along the track, so the rod is seen passing between the bars
+    const f = Math.floor(+$('insRod').value / (nCells() * (nCells() + 1))), end = $('insEnd').value === '0' ? 1 : -1, d = [0, 0, 0];
+    d[f] = 0.12 * end; d[(f + (end > 0 ? 1 : 2)) % 3] = 1; d[(f + (end > 0 ? 2 : 1)) % 3] = 0.42;
+    ins.camera.position.copy(p).add(new THREE.Vector3(...d).normalize().multiplyScalar(2)); ins.key = key;
+    $('insNote').textContent = `Ball \u00d8 ${(2 * BALL).toFixed(2)}, rod \u00d8 ${(2 * ROD).toFixed(2)}, gap ${(2 * GAP).toFixed(2)} (triangle edge 2.45). Drag to turn, scroll or pinch to zoom.`;
+  } else ins.camera.position.add(p).sub(ins.at);                      // the same end: move with the ball
+  ins.at.copy(p); ins.controls.target.copy(p); ins.controls.update(); ins.dirty = true;
+}
+function insResize() { const r = $('insPane').getBoundingClientRect(); if (!r.width || !r.height) return;
+  ins.renderer.setSize(r.width, r.height, false); ins.camera.aspect = r.width / r.height; ins.camera.updateProjectionMatrix(); ins.dirty = true; }
+function insRender() { ins.dirty = false; if (!ins.renderer || $('inspector').hidden) return;
+  const d = ins.camera.position.distanceTo(ins.at), far = d + Math.max(2, 1.5 * d);
+  ins.camera.far = far; ins.camera.updateProjectionMatrix();
+  scene.fog = new THREE.Fog(css('--view'), d + 0.3, far); ins.renderer.render(scene, ins.camera); scene.fog = null; }   // what lies well behind the ball fades out
+function insZoom(q) { ins.camera.position.sub(ins.at).multiplyScalar(q).clampLength(0.45, 14).add(ins.at); ins.controls.update(); ins.dirty = true; }
+function insShow(on) { $('inspect').checked = on; $('inspect').dispatchEvent(new Event('input')); }
 
 // ---------- state ----------
 const $ = id => document.getElementById(id);
@@ -585,6 +646,7 @@ function rebuild() {
     world.matrix.makeTranslation(d.x, d.y, d.z); clipPlane.translate(d);
   }
   world.matrixWorldNeedsUpdate = true;
+  insUpdate();
   hud(g);
 }
 
@@ -609,7 +671,7 @@ function rebuildModes() {
   const M = new THREE.Matrix4(), bs = 0.03 * (sc === 1 ? g.a[0] / 2.4 : 1);
   for (let q = 0; q < an.J; q++) { M.makeScale(bs, bs, bs); M.setPosition(...P(q)); beads.setMatrixAt(q, M); }
   beads.count = an.J; beads.instanceMatrix.needsUpdate = true; beads.visible = $('showBeads').checked;
-  triCo.visible = false; paths.visible = false; frame.visible = false;
+  triCo.visible = false; paths.visible = false; frame.visible = false; insUpdate();
   // rods of the unmoved configuration, so beads leaving their rods are visible
   rods.clear(); if ($('showRods').checked) {
     const n = an.block.n, A = g.a.map(x => x * sc), r = 0.012 * (sc === 1 ? g.a[0] / 2.4 : 1), lo = -0.5, hi = n - 0.5;
@@ -727,11 +789,28 @@ const GEOM = new Set(['u', 'n', 'free', 'ux', 'uy', 'uz']);
 document.querySelectorAll('input,select').forEach(el => el.addEventListener('input', () => {
   if (['modeSel', 'amp'].includes(el.id)) { $('ampval').textContent = (+$('amp').value).toFixed(2); if (ms.active) rebuild(); return; }
   if (GEOM.has(el.id) && ms.active) { ms.active = false; $('modeInfo').textContent = 'Geometry changed: analyse again.'; }
+  const wasOn = frame.visible;                                      // refit the view only when the frame first appears
   // the tracks only mean something at true size, and taking the lattice out only with the tracks on
-  if (['tracks', 'loose'].includes(el.id) && el.checked) { $('tracks').checked = $('trueSize').checked = true; if (ms.active) ms.active = false; }
+  if (['tracks', 'loose', 'inspect'].includes(el.id) && el.checked) { $('tracks').checked = $('trueSize').checked = true; if (ms.active) ms.active = false; }
   if (el.id === 'trueSize' && !el.checked) $('tracks').checked = false;
-  if (!$('tracks').checked) $('loose').checked = false;
-  if (el.id === 'n') fillFocus(); sync(); if (['n', 'trueSize', 'tracks'].includes(el.id) || (el.id === 'loose' && el.checked) || (el.id === 'free' && $('tracks').checked)) fitCamera(); }));
+  if (!$('tracks').checked) $('loose').checked = $('inspect').checked = false;
+  if (el.id === 'n') fillFocus(); sync(); if (['n', 'trueSize', 'tracks'].includes(el.id) || (['loose', 'inspect'].includes(el.id) && el.checked && !wasOn) || (el.id === 'free' && $('tracks').checked)) fitCamera(); }));
+$('insIn').onclick = () => insZoom(0.75); $('insOut').onclick = () => insZoom(1 / 0.75); $('insClose').onclick = () => insShow(false);
+{ // drag the panel by its header, keeping the header inside the view
+  let g0 = null; const box = $('inspector'), bar = $('insBar');
+  bar.addEventListener('pointerdown', e => { if (e.target.closest('button')) return; g0 = [e.clientX - box.offsetLeft, e.clientY - box.offsetTop]; bar.setPointerCapture(e.pointerId); });
+  bar.addEventListener('pointermove', e => { if (!g0) return; box.style.right = 'auto';
+    box.style.left = Math.max(0, Math.min(vp.clientWidth - box.offsetWidth, e.clientX - g0[0])) + 'px'; box.style.top = Math.max(0, Math.min(vp.clientHeight - bar.offsetHeight, e.clientY - g0[1])) + 'px'; });
+  for (const t of ['pointerup', 'pointercancel']) bar.addEventListener(t, () => { g0 = null; });
+}
+{ // a click (not a drag) on a ball in the main view opens it in the close-up
+  let d0 = null; const cv = renderer.domElement, ray = new THREE.Raycaster();
+  cv.addEventListener('pointerdown', e => { d0 = [e.clientX, e.clientY]; });
+  cv.addEventListener('click', e => { if (!frame.visible || !d0 || Math.hypot(e.clientX - d0[0], e.clientY - d0[1]) > 4) return;
+    const b = cv.getBoundingClientRect(); ray.setFromCamera(new THREE.Vector2(2 * (e.clientX - b.left) / b.width - 1, 1 - 2 * (e.clientY - b.top) / b.height), camera);
+    fBalls.computeBoundingSphere(); const hit = ray.intersectObject(fBalls)[0]; if (!hit) return;
+    insFill(); $('insRod').value = hit.instanceId >> 1; $('insEnd').value = hit.instanceId & 1; insShow(true); });
+}
 $('reset').onclick = fitCamera;
 $('play').onclick = () => { st.playing = !st.playing; $('play').textContent = st.playing ? 'Pause' : 'Play'; };
 fillFocus();
@@ -741,7 +820,7 @@ new ResizeObserver(resize).observe(vp); resize();
 const params = new URLSearchParams(location.search);
 for (const [k, v] of params) { const el = document.getElementById(k); if (!el) continue; if (el.type === 'checkbox') el.checked = v === '1'; else el.value = v; }
 if (params.has('n')) fillFocus();
-if ($('loose').checked) $('tracks').checked = true;
+if ($('loose').checked || $('inspect').checked) $('tracks').checked = true;
 if ($('tracks').checked) { $('trueSize').checked = true; $('pView').open = true; }
 let last = performance.now();
 if (params.has('shot')) { setTimeout(() => { sync(); fitCamera();
@@ -749,7 +828,7 @@ if (params.has('shot')) { setTimeout(() => { sync(); fitCamera();
     ms.an.modes.forEach((m, k) => { const o = document.createElement('option'); o.value = k; o.textContent = m.label; sel.appendChild(o); });
     sel.value = params.get('mode') || '0'; ms.active = true; ms.phase = Math.PI / 2;
     if (params.has('follow')) { setKind('follow'); ms.f = makeFollower(ms.an, ms.an.modes[+sel.value]); for (let k = 0; k < +params.get('follow'); k++) followStep(ms.an, ms.f, 0.02); }
-    $('p7').open = true; rebuild(); document.body.dataset.modes = JSON.stringify({ m: ms.an.mechanisms, s: ms.an.selfStresses, f: ms.f && { s: ms.f.s, res: ms.f.res, keep: ms.f.minKeep } }); } controls.update(); renderer.render(scene, camera);
+    $('p7').open = true; rebuild(); document.body.dataset.modes = JSON.stringify({ m: ms.an.mechanisms, s: ms.an.selfStresses, f: ms.f && { s: ms.f.s, res: ms.f.res, keep: ms.f.minKeep } }); } controls.update(); renderer.render(scene, camera); insRender();
   const im = new Image(); im.src = renderer.domElement.toDataURL(); im.style.cssText = 'position:absolute;inset:0;width:100%;height:100%'; vp.appendChild(im);
   document.body.dataset.ready = '1'; }, 50); }
 else renderer.setAnimationLoop(now => {
@@ -762,11 +841,12 @@ else renderer.setAnimationLoop(now => {
   }
   if (frame.visible && $('loose').checked && +$('tilt').value > 0) { fs.phase += dt * 1.6 * +$('speed').value; rebuild(); }
   if (controls.update() || dirty) { renderer.render(scene, camera); dirty = false; }   // draw only when something changed
+  if (ins.dirty) insRender();
 });
 sync(); fitCamera();
 controls.addEventListener('change', () => { dirty = true; });
 { const el = document.getElementById('status'); if (el) el.remove(); }
-window.__flower = { cellPts, edgeSq, solveFree, cubicCell, FACES, FACE_SENSE, st, rebuild, analyseBlock, ms, frameRods, frameSize, fs, fRods, fBalls, fBars, beads, world, camera, controls };
+window.__flower = { cellPts, edgeSq, solveFree, cubicCell, FACES, FACE_SENSE, st, rebuild, analyseBlock, ms, frameRods, frameSize, fs, fRods, fBalls, fBars, beads, world, camera, controls, ins };
 </script>
 </body>
 </html>
