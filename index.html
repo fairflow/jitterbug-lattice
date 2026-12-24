@@ -95,11 +95,15 @@ select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid va
       <p class="note"><strong>Controls.</strong> Drag to orbit, scroll to zoom. <strong>Play</strong> or the <em>u</em> slider runs the motion; the chips jump to the named shapes (octahedron, &ldquo;dodecahedral&rdquo;, truncated octahedral, icosahedron, cuboctahedron). <strong>Inside</strong> picks a focus cell and a cut plane. <strong>Three degrees of freedom</strong> lets each rod family slide on its own. <strong>Mode viewer</strong> computes every way a block of cells can flex with the triangles kept rigid, and animates or follows each one.</p>
       <p class="note">A Mathematica package and notebook with the same model accompany this page.</p>
     </details>
-    <details>
+    <details id="pView">
       <summary>View</summary>
       <label class="chk"><input type="checkbox" id="trueSize"> True size (edge &radic;6): the rods move apart</label>
       <label class="chk"><input type="checkbox" id="ride"> Ride a triangle: hold the focus triangle still</label>
       <p class="note">In the unit-cell view the rods stand still and only the beads move. Riding a triangle shows Fuller's twist: the whole lattice turns about the held face as it folds.</p>
+      <label class="chk"><input type="checkbox" id="tracks"> Rod-end tracks: hold the rod ends in a frame</label>
+      <label class="chk"><input type="checkbox" id="loose"> Take the lattice out: show the tilt the tracks leave free</label>
+      <div class="row"><label>Tilt</label><input type="range" id="tilt" min="0" max="1" step="0.05" value="0.7"><output id="tiltval">0.70</output></div>
+      <p class="note">Each rod ends in a small ball running in a track, a channel drawn as its two sides with the ball between them. The tracks at one end of the rods are at right angles to those at the other, and they slide along the edges of a fixed frame. Shown at true size. In a block of 2&times;2&times;2 or more the lattice keeps the rods square to each other, and the tracks hold the block square to the frame; a single cell is not held square.</p>
       <div class="row"><label>Cells / side</label><input type="range" id="n" min="1" max="4" step="1" value="2"><output id="nval">2</output></div>
       <div class="row"><label>Speed</label><input type="range" id="speed" min="0.1" max="2" step="0.1" value="0.6"><output id="speedval">0.6</output></div>
     </details>
@@ -394,6 +398,64 @@ const beads = new THREE.InstancedMesh(beadGeo, new THREE.MeshStandardMaterial({ 
 const rods = new THREE.Group();
 world.add(triRest, triFocus, triCo, edges, spokes, paths, beads, rods);
 
+// ---------- rod frame: ball-ended rods in tracks ----------
+// Family f runs along axis f, with b = f+1 and c = f+2 (cyclic). At its + end the tracks lie along b, one for each value of c,
+// and slide along c; at its - end they lie along c, one for each value of b, and slide along b. The frame's edges are the rails.
+// Positions are true-size, measured from the centre of the block; the frame is a cube fixed in space.
+const frame = new THREE.Group(); frame.visible = false; world.add(frame);
+const RODCOL = [COL.blue, COL.yellow, COL.red], STEEL = new THREE.Color('#8b97a3');
+const inst = (geo, count, clip) => { const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.2, clippingPlanes: clip ? [clipPlane] : [] }), count);
+  m.frustumCulled = false; frame.add(m); return m; };
+// room for the largest block, n = 4: 60 rods, 27 tracks (2 sides and 2 sliders each), 12 frame edges
+const fRods = inst(new THREE.CylinderGeometry(1, 1, 1, 8, 1), 64), fBalls = inst(new THREE.SphereGeometry(1, 16, 12), 128), fBars = inst(new THREE.BoxGeometry(1, 1, 1), 160);
+const BALL = 0.14, FREE_MAX = 2 * Math.sqrt(EDGE2);                  // FREE_MAX: a cell side never exceeds this when the families slide separately
+const fs = { phase: 0 };
+function frameSize(n) {                                              // big enough for the widest state of the motion
+  const reach = n * ($('free').checked ? FREE_MAX : 4) / 2;           // outermost rod from the centre
+  return { ball: reach + 0.7, rail: reach + 0.7 + 0.2 };              // plane of the ball centres; edges of the frame
+}
+function frameRods(g, n, tilt, phase) {                              // the two ball centres of every rod
+  const { ball } = frameSize(n), out = [];
+  for (let f = 0; f < 3; f++) { const b = (f + 1) % 3, c = (f + 2) % 3;
+    for (let m = 0; m < n; m++) for (let h = 0; h <= n; h++) {
+      const y = (m - (n - 1) / 2) * g.a[b], z = (h - n / 2) * g.a[c], k = out.length;
+      const db = tilt * Math.sin(phase * (1 + 0.13 * (k % 4)) + 2.4 * k), dc = tilt * Math.sin(phase * (1.1 + 0.11 * (k % 3)) + 1.7 * k + 1);
+      const P = [0, 0, 0], Q = [0, 0, 0]; P[f] = ball; P[b] = y + db; P[c] = z;           // + end: free along b only
+      Q[f] = -Math.sqrt(4 * ball * ball - db * db - dc * dc) + ball; Q[b] = y; Q[c] = z + dc; // - end: free along c only; the rod keeps its length
+      out.push({ f, P, Q });
+    } }
+  return out;
+}
+function rebuildFrame(g, n, centre) {
+  const { ball, rail } = frameSize(n), loose = $('loose').checked;
+  const M = new THREE.Matrix4(), q0 = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), S = new THREE.Vector3();
+  frame.position.set(...centre);
+  let i = 0, j = 0, k = 0;
+  for (const { f, P, Q } of frameRods(g, n, loose ? 0.5 * +$('tilt').value : 0, fs.phase)) {
+    const a = new THREE.Vector3(...P), b = new THREE.Vector3(...Q), d = a.clone().sub(b), len = d.length();
+    M.compose(a.clone().add(b).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(up, d.divideScalar(len)), S.set(0.035, len, 0.035));
+    fRods.setMatrixAt(i, M); fRods.setColorAt(i++, RODCOL[f]);
+    for (const e of [a, b]) { M.compose(e, q0, S.set(BALL, BALL, BALL)); fBalls.setMatrixAt(j, M); fBalls.setColorAt(j++, RODCOL[f]); }
+  }
+  const bar = (axis, len, w, pos, col) => { const s = [w, w, w]; s[axis] = len; M.compose(new THREE.Vector3(...pos), q0, S.set(...s)); fBars.setMatrixAt(k, M); fBars.setColorAt(k++, col); };
+  for (let f = 0; f < 3; f++) for (const end of [1, -1]) {
+    const along = (f + (end > 0 ? 1 : 2)) % 3, slide = 3 - f - along, col = RODCOL[f].clone().lerp(STEEL, 0.45);
+    const rows = end > 0 ? n + 1 : n;
+    for (let t = 0; t < rows; t++) for (const s of [1, -1]) {
+      const pos = [0, 0, 0]; pos[f] = end * ball; pos[slide] = (t - (rows - 1) / 2) * g.a[slide];
+      const edge = pos.slice(); edge[slide] += s * (BALL + 0.04); bar(along, 2 * rail, 0.08, edge, col);          // the two sides of the channel
+      const sl = pos.slice(); sl[along] = s * rail; sl[f] = end * (rail - 0.06); const w = [0, 0, 0]; w[f] = 0.2; w[along] = 0.2; w[slide] = 0.5;
+      M.compose(new THREE.Vector3(...sl), q0, S.set(...w)); fBars.setMatrixAt(k, M); fBars.setColorAt(k++, col);  // the slider on each frame edge
+    }
+  }
+  for (let ax = 0; ax < 3; ax++) for (const s of [1, -1]) for (const t of [1, -1]) {
+    const pos = [0, 0, 0]; pos[(ax + 1) % 3] = s * rail; pos[(ax + 2) % 3] = t * rail; bar(ax, 2 * rail + 0.1, 0.1, pos, STEEL);
+  }
+  fRods.count = i; fBalls.count = j; fBars.count = k;
+  for (const m of [fRods, fBalls, fBars]) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
+  fRods.visible = $('showRods').checked;
+}
+
 // ---------- state ----------
 const $ = id => document.getElementById(id);
 const st = { u: 0.25, playing: false, dir: 1 };
@@ -444,7 +506,7 @@ function modeJoints() {
 function rebuild() {
   dirty = true;
   if (ms.active) return rebuildModes();
-  const g = cellGeom(), V = view(g), n = nCells();
+  const g = cellGeom(), V = view(g), n = nCells(), tracked = $('tracks').checked, bare = tracked && $('loose').checked;
   const focus = $('focus').value.split(',').map(Number);
   const posF = [], colF = [], posR = [], colR = [], edgeP = [], spokeP = [], beadP = new Map();
   for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) for (let k = 0; k < n; k++) {
@@ -463,20 +525,21 @@ function rebuild() {
   triRest.material.opacity = +$('ghost').value; triRest.material.depthWrite = +$('ghost').value >= 1; triRest.material.transparent = +$('ghost').value < 1;
   triRest.visible = triFocus.visible = $('showTri').checked; edges.visible = $('showTri').checked;
   spokes.visible = $('showSpokes').checked;
+  if (bare) triRest.visible = triFocus.visible = edges.visible = spokes.visible = false;
   // beads
   const scale = $('trueSize').checked ? 0.03 * Math.sqrt(6) : 0.03;   // vertices kept small, as in the slicer
   const M = new THREE.Matrix4(); let b = 0;
   for (const x of beadP.values()) { M.makeScale(scale, scale, scale); M.setPosition(...x); beads.setMatrixAt(b++, M); }
-  beads.count = b; beads.instanceMatrix.needsUpdate = true; beads.visible = $('showBeads').checked;
+  beads.count = b; beads.instanceMatrix.needsUpdate = true; beads.visible = $('showBeads').checked && !bare;
   // co-jitterbug: the 8 triangles facing the +++ corner of the focus cell, one from each of the 8 cells around it
   const coPos = [];
   for (let fi = 0; fi < 8; fi++) {
     const o = FACE_SENSE[fi].oct, cell = [0,1,2].map(q => focus[q] + (1 - o[q]) / 2);
     coPos.push(...triangles(g, cell)[fi].v.map(V).flat());
   }
-  set(triCo, coPos); triCo.visible = $('showCo').checked;
+  set(triCo, coPos); triCo.visible = $('showCo').checked && !bare;
   // rods: integer coordinate m (through cell centres), half-integer h + 1/2 (on cell faces)
-  rods.clear(); if ($('showRods').checked) {
+  rods.clear(); if ($('showRods').checked && !tracked) {
     const r = 0.012 * (($('trueSize').checked) ? g.a[0] / 2.4 * 1.0 : 1);
     const lo = -0.5, hi = n - 0.5, A = g.a;
     const rod = (p, q, color) => { const a = new THREE.Vector3(...V(p)), b2 = new THREE.Vector3(...V(q));
@@ -499,7 +562,10 @@ function rebuild() {
       if (prev) P.forEach((x, i) => pp.push(...prev[i], ...x)); prev = P;
     }
   }
-  set(paths, pp); paths.visible = $('showPaths').checked;
+  set(paths, pp); paths.visible = $('showPaths').checked && !bare;
+  frame.visible = tracked;
+  const centre = g.a.map(a => (n - 1) / 2 * a);
+  if (tracked) rebuildFrame(g, n, centre);
   // clipping
   const ax = $('cutAxis').value, extent = (n * 2.4) * ($('trueSize').checked ? g.a[0] / 2.4 : 1);
   if (ax === 'none') clipPlane.set(new THREE.Vector3(0, 0, 0), 1);
@@ -514,6 +580,9 @@ function rebuild() {
     const g0 = $('free').checked ? g : cubicCell(0.25), V0 = view(g0);
     const ref = triFrame(triangles(g0, focus)[2].v.map(V0)), cur = triFrame(triangles(g, focus)[2].v.map(V));
     world.matrix.copy(ref).multiply(cur.clone().invert());
+  } else if (tracked) {                                              // hold the frame still: the lattice opens and closes about its centre
+    const d = new THREE.Vector3(...centre).multiplyScalar(-1);
+    world.matrix.makeTranslation(d.x, d.y, d.z); clipPlane.translate(d);
   }
   world.matrixWorldNeedsUpdate = true;
   hud(g);
@@ -540,7 +609,7 @@ function rebuildModes() {
   const M = new THREE.Matrix4(), bs = 0.03 * (sc === 1 ? g.a[0] / 2.4 : 1);
   for (let q = 0; q < an.J; q++) { M.makeScale(bs, bs, bs); M.setPosition(...P(q)); beads.setMatrixAt(q, M); }
   beads.count = an.J; beads.instanceMatrix.needsUpdate = true; beads.visible = $('showBeads').checked;
-  triCo.visible = false; paths.visible = false;
+  triCo.visible = false; paths.visible = false; frame.visible = false;
   // rods of the unmoved configuration, so beads leaving their rods are visible
   rods.clear(); if ($('showRods').checked) {
     const n = an.block.n, A = g.a.map(x => x * sc), r = 0.012 * (sc === 1 ? g.a[0] / 2.4 : 1), lo = -0.5, hi = n - 0.5;
@@ -619,8 +688,8 @@ function modeTick(dt) {
   else { const t0 = performance.now(); followStep(ms.an, ms.f, h); ms.stepMs = performance.now() - t0; rebuild(); }   // fallback: main thread
 }
 function fitCamera() {
-  const g = cellGeom(), n = nCells(), side = $('trueSize').checked ? Math.max(...g.a) : 2.4;
-  const c = new THREE.Vector3(1, 1, 1).multiplyScalar((n - 1) / 2 * side), R = 0.87 * n * side + 0.5;
+  const g = cellGeom(), n = nCells(), side = $('trueSize').checked ? Math.max(...g.a) : 2.4, held = $('tracks').checked && !ms.active;
+  const c = new THREE.Vector3(1, 1, 1).multiplyScalar(held ? 0 : (n - 1) / 2 * side), R = held ? 1.8 * frameSize(n).rail : 0.87 * n * side + 0.5;
   controls.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(1.0, 0.72, 0.82).normalize().multiplyScalar(R / Math.sin(camera.fov * Math.PI / 360) * 1.05));
   camera.near = R / 50; camera.far = R * 20; camera.updateProjectionMatrix(); controls.update();
 }
@@ -636,6 +705,9 @@ function hud(g) {
     : [`u = ${u.toFixed(3)}   t = ${(t*180/Math.PI).toFixed(1)}&deg; (each triangle's turn about its normal)`,
        `cell side ${g.a[0].toFixed(3)} (edge &radic;6)   centroid radius 2 sin t = ${(2*Math.sin(t)).toFixed(3)}`,
        `jitterbug: ${name || '&mdash;'}   <span class="dim">co-jitterbug (u&rarr;&frac12;&minus;u):</span> ${coName || '&mdash;'}`];
+  if ($('tracks').checked) { const n = nCells();
+    lines.push(`rods ${n * (n + 1)} per direction, rows ${free ? g.a.map(x => x.toFixed(3)).join(', ') : g.a[0].toFixed(3)} apart   nearest rods at right angles ${free ? g.a.map(x => (x / 2).toFixed(3)).join(', ') : (g.a[0] / 2).toFixed(3)} apart`,
+      `<span class="dim">${$('loose').checked ? 'lattice removed: each rod tilts two ways, one at each end' : n === 1 ? 'one cell: 6 internal freedoms, and the rods can drift out of square' : `${n}&times;${n}&times;${n} block: 3 internal freedoms (one per rod direction), and no turning against the frame`}</span>`); }
   $('hud').innerHTML = lines.join('<br>');
 }
 
@@ -647,6 +719,7 @@ function sync() {
   st.u = +$('u').value; $('uval').textContent = st.u.toFixed(3);
   for (const id of ['n', 'speed', 'ghost']) $(id + 'val').textContent = $(id).value;
   $('cutval').textContent = (+$('cut').value).toFixed(2);
+  $('tiltval').textContent = (+$('tilt').value).toFixed(2);
   for (const id of ['ux', 'uy', 'uz']) $(id + 'val').textContent = (+$(id).value).toFixed(3);
   rebuild();
 }
@@ -654,7 +727,11 @@ const GEOM = new Set(['u', 'n', 'free', 'ux', 'uy', 'uz']);
 document.querySelectorAll('input,select').forEach(el => el.addEventListener('input', () => {
   if (['modeSel', 'amp'].includes(el.id)) { $('ampval').textContent = (+$('amp').value).toFixed(2); if (ms.active) rebuild(); return; }
   if (GEOM.has(el.id) && ms.active) { ms.active = false; $('modeInfo').textContent = 'Geometry changed: analyse again.'; }
-  if (el.id === 'n') fillFocus(); sync(); if (el.id === 'n' || el.id === 'trueSize') fitCamera(); }));
+  // the tracks only mean something at true size, and taking the lattice out only with the tracks on
+  if (['tracks', 'loose'].includes(el.id) && el.checked) { $('tracks').checked = $('trueSize').checked = true; if (ms.active) ms.active = false; }
+  if (el.id === 'trueSize' && !el.checked) $('tracks').checked = false;
+  if (!$('tracks').checked) $('loose').checked = false;
+  if (el.id === 'n') fillFocus(); sync(); if (['n', 'trueSize', 'tracks'].includes(el.id) || (el.id === 'loose' && el.checked) || (el.id === 'free' && $('tracks').checked)) fitCamera(); }));
 $('reset').onclick = fitCamera;
 $('play').onclick = () => { st.playing = !st.playing; $('play').textContent = st.playing ? 'Pause' : 'Play'; };
 fillFocus();
@@ -664,6 +741,8 @@ new ResizeObserver(resize).observe(vp); resize();
 const params = new URLSearchParams(location.search);
 for (const [k, v] of params) { const el = document.getElementById(k); if (!el) continue; if (el.type === 'checkbox') el.checked = v === '1'; else el.value = v; }
 if (params.has('n')) fillFocus();
+if ($('loose').checked) $('tracks').checked = true;
+if ($('tracks').checked) { $('trueSize').checked = true; $('pView').open = true; }
 let last = performance.now();
 if (params.has('shot')) { setTimeout(() => { sync(); fitCamera();
   if (params.has('analyse')) { ms.g = cellGeom(); ms.an = analyseBlock(ms.g, nCells()); const sel = $('modeSel');
@@ -681,12 +760,13 @@ else renderer.setAnimationLoop(now => {
     if (st.u >= 0.5) { st.u = 0.5; st.dir = -1; } if (st.u <= 0) { st.u = 0; st.dir = 1; }
     $('u').value = st.u; $('uval').textContent = st.u.toFixed(3); rebuild();
   }
+  if (frame.visible && $('loose').checked && +$('tilt').value > 0) { fs.phase += dt * 1.6 * +$('speed').value; rebuild(); }
   if (controls.update() || dirty) { renderer.render(scene, camera); dirty = false; }   // draw only when something changed
 });
 sync(); fitCamera();
 controls.addEventListener('change', () => { dirty = true; });
 { const el = document.getElementById('status'); if (el) el.remove(); }
-window.__flower = { cellPts, edgeSq, solveFree, cubicCell, FACES, FACE_SENSE, st, rebuild, analyseBlock, ms };
+window.__flower = { cellPts, edgeSq, solveFree, cubicCell, FACES, FACE_SENSE, st, rebuild, analyseBlock, ms, frameRods, frameSize, fs, fRods, fBalls, fBars, beads, world, camera, controls };
 </script>
 </body>
 </html>
