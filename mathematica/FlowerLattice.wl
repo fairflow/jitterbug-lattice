@@ -516,7 +516,7 @@ flModeLabel[an_Association, k_Integer, follow_: None] := Module[{md = an["modes"
 (* ::Input::Initialization:: *)
 flRodEndSizes = <|"ball" -> 0.14, "rod" -> 0.035, "halfGap" -> 0.07, "bar" -> 0.08|>;  (* ball and rod radii, half the gap between the bars, bar thickness *)
 flFrameSize[g_Association, n_Integer] := With[{reach = If[KeyExistsQ[g, "t"], flTrackReach[n], n Sqrt[6.]]},  (* a cell side is at most 4, or 2 Sqrt[6] when the families slide separately *)
-  With[{ball = reach + 0.7, s = flRodEndSizes}, With[{slack = 0.5/(4 ball)},
+  With[{ball = reach + 0.7, s = flRodEndSizes}, With[{slack = 2 ball - Sqrt[4 ball^2 - 0.5]},  (* exact for the largest swing, 0.5 at each end; 0.5/(4 ball) is a little too small *)
     (* plane of the ball centres; frame edges; slack along the rod; middle of the bars, whose outer edges touch a ball pulled in by the slack *)
     <|"ball" -> ball, "rail" -> ball + 0.2, "slack" -> slack, "seat" -> ball - slack - Sqrt[s["ball"]^2 - s["halfGap"]^2] - s["bar"]/2|>]]];
 flFrameRods[g_Association, n_Integer, tilt_: 0, phase_: 0] := Module[{a = g["a"], ball = flFrameSize[g, n]["ball"], k = -1, b, c, y, z, db, dc},
@@ -539,9 +539,13 @@ flRodFrame[g_Association, n_Integer, tilt_: 0, phase_: 0] := Module[{a = g["a"],
   {EdgeForm[], {flRodColors[[#[[1]]]], Tube[{#[[2]], #[[3]]}, s0["rod"]], Sphere[{#[[2]], #[[3]]}, s0["ball"]]} & /@ flFrameRods[g, n, tilt, phase], tracks, {steel, edges}}];
 Options[flRodEndDetail] = {"width" -> 0.6, "tilt" -> 0, "phase" -> 0, ImageSize -> 360};
 flRodEndDetail[g_Association, n_Integer, k_Integer: 1, end : (1 | -1) : 1, OptionsPattern[]] := Module[
-  {rod = flFrameRods[g, n, 0.5 OptionValue["tilt"], OptionValue["phase"]][[k]], f, along, p, w = OptionValue["width"], e = IdentityMatrix[3]},
+  {rod = flFrameRods[g, n, 0.5 OptionValue["tilt"], OptionValue["phase"]][[k]], f, along, p, w = OptionValue["width"], e = IdentityMatrix[3], trim, solids},
   f = rod[[1]]; along = Mod[f + If[end > 0, 1, 2], 3, 1]; p = If[end > 0, rod[[2]], rod[[3]]];
-  Graphics3D[flRodFrame[g, n, 0.5 OptionValue["tilt"], OptionValue["phase"]], PlotRange -> Transpose[{p - w, p + w}], PlotRangePadding -> None, Boxed -> False,
+  (* cut the bars and this rod to the box: a plot range alone would slice them open and show them hollow *)
+  trim[lo_, hi_] := With[{l = MapThread[Max, {lo, p - w}], h = MapThread[Min, {hi, p + w}]}, If[And @@ Thread[l < h], Cuboid[l, h], {}]];
+  solids = flRodFrame[g, n, 0.5 OptionValue["tilt"], OptionValue["phase"]] /. {Cuboid[lo_, hi_] :> trim[lo, hi],
+     Tube[rod[[2 ;; 3]], r_] :> Tube[{p, p + w Normalize[If[end > 0, rod[[3]] - p, rod[[2]] - p]]}, r]};
+  Graphics3D[solids, PlotRange -> Transpose[{p - 1.02 w, p + 1.02 w}], PlotRangePadding -> None, Boxed -> False,
    Lighting -> "Neutral", ViewPoint -> 3 (e[[along]] + 0.42 e[[6 - f - along]] + 0.12 end e[[f]]), ImageSize -> OptionValue[ImageSize]]];
 
 
