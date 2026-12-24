@@ -27,6 +27,7 @@ The web page (`index.html`, also at projects.fairflow.co.uk/jitterbug-lattice/) 
 | `index.html` | the interactive page, self-contained apart from three.js |
 | `mathematica/FlowerLattice.wl` | the Wolfram Language package |
 | `mathematica/FlowerLattice.nb` | the notebook generated from it |
+| `analysis/` | freedom counts for rods held in end tracks (Python) |
 | `images/` | three screenshots of the page |
 
 ## Licence
