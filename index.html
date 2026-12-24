@@ -416,11 +416,11 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.localClippingEna
 vp.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(38, 1, 0.01, 200);
-camera.position.set(4.2, 3.0, 3.4);
+camera.up.set(0, 0, 1); camera.position.set(4.2, 3.4, 3.0);           // z is up; set before the orbit controls are made
 const controls = new OrbitControls(camera, renderer.domElement); controls.enableDamping = true;
-scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.4));
-const dl = new THREE.DirectionalLight(0xffffff, 1.6); dl.position.set(3, 5, 4); scene.add(dl);
-const fill = new THREE.DirectionalLight(0xffffff, 0.5); fill.position.set(-4, -2, -3); scene.add(fill);
+const sky = new THREE.HemisphereLight(0xffffff, 0x445566, 1.4); sky.position.set(0, 0, 1); scene.add(sky);
+const dl = new THREE.DirectionalLight(0xffffff, 1.6); dl.position.set(4, 3, 5); scene.add(dl);
+const fill = new THREE.DirectionalLight(0xffffff, 0.5); fill.position.set(-3, -4, -2); scene.add(fill);
 const world = new THREE.Group(); scene.add(world);
 
 const $ = id => document.getElementById(id);
@@ -530,7 +530,7 @@ function insUpdate() {
   if (!ins.renderer) {
     ins.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     ins.renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); ins.renderer.localClippingEnabled = true; $('insPane').appendChild(ins.renderer.domElement);
-    ins.controls = new OrbitControls(ins.camera, ins.renderer.domElement); ins.controls.enablePan = false; ins.controls.minDistance = 0.45; ins.controls.maxDistance = 14;
+    ins.camera.up.set(0, 0, 1); ins.controls = new OrbitControls(ins.camera, ins.renderer.domElement); ins.controls.enablePan = false; ins.controls.minDistance = 0.45; ins.controls.maxDistance = 14;
     ins.controls.addEventListener('change', () => { ins.dirty = true; });
     new ResizeObserver(insResize).observe($('insPane')); insResize();
   }
@@ -610,7 +610,7 @@ function loadColours() { try { const s = JSON.parse(localStorage.getItem('jitter
 // ---------- axes, drawn in the top left corner of the view; they turn with the structure ----------
 const axes = (() => {
   const scene = new THREE.Scene(), group = new THREE.Group(), arms = [], label = [];
-  scene.add(group, new THREE.HemisphereLight(0xffffff, 0x8895a0, 2.2)); const l = new THREE.DirectionalLight(0xffffff, 1.4); l.position.set(3, 5, 4); scene.add(l);
+  const sky = new THREE.HemisphereLight(0xffffff, 0x8895a0, 2.2); sky.position.set(0, 0, 1); scene.add(group, sky); const l = new THREE.DirectionalLight(0xffffff, 1.4); l.position.set(4, 3, 5); scene.add(l);
   group.add(new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 12), new THREE.MeshStandardMaterial({ color: 0x8a9097 })));
   for (let i = 0; i < 3; i++) {
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.5 }), dir = new THREE.Vector3().setComponent(i, 1), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
@@ -830,7 +830,7 @@ function modeTick(dt) {
 function fitCamera() {
   const g = cellGeom(), n = nCells(), side = $('trueSize').checked ? Math.max(...g.a) : 2.4, held = $('tracks').checked && !ms.active;
   const c = new THREE.Vector3(1, 1, 1).multiplyScalar(held ? 0 : (n - 1) / 2 * side), R = held ? 1.8 * frameSize(n).rail : 0.87 * n * side + 0.5;
-  controls.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(1.0, 0.72, 0.82).normalize().multiplyScalar(R / Math.sin(camera.fov * Math.PI / 360) * 1.05));
+  controls.target.copy(c); camera.position.copy(c).add(new THREE.Vector3(1.0, 0.82, 0.72).normalize().multiplyScalar(R / Math.sin(camera.fov * Math.PI / 360) * 1.05));
   camera.near = R / 50; camera.far = R * 20; camera.updateProjectionMatrix(); controls.update();
 }
 function hud(g) {
