@@ -1,6 +1,6 @@
 # Rod-end tracks: analysis
 
-The rods end in small balls held in tracks. For the rods along axis *f*, the tracks at the + end lie along the next axis (cyclically) and those at the − end along the one after, so the two ends are at right angles. The page draws this arrangement under **Rod frame: end tracks**.
+The rods end in small balls held in tracks. For the rods along axis *f*, the tracks at the + end lie along the next axis (cyclically) and those at the − end along the one after, so the two ends are at right angles. The page draws this arrangement under **View**, *Rod-end tracks*.
 
 Notation: *u* is the bead offset as a fraction of the cell side (0 to ½); the triangle edge is √6. All results are numerical (matrix rank and random finite walks), not proofs. Triangles are rigid and rods straight.
 
