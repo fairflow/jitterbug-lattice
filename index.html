@@ -886,7 +886,7 @@ function hud(g) {
        `jitterbug: ${name || '&mdash;'}   <span class="dim">co-jitterbug (u&rarr;&frac12;&minus;u):</span> ${coName || '&mdash;'}`];
   if ($('tracks').checked) { const n = nCells();
     lines.push(`rods ${n * (n + 1)} per direction, rows ${free ? g.a.map(x => x.toFixed(3)).join(', ') : g.a[0].toFixed(3)} apart   nearest rods at right angles ${free ? g.a.map(x => (x / 2).toFixed(3)).join(', ') : (g.a[0] / 2).toFixed(3)} apart`,
-      `<span class="dim">${$('loose').checked ? 'lattice removed: each rod tilts two ways, one at each end' : n === 1 ? 'one cell: 6 internal freedoms, and the rods can drift out of square' : `${n}&times;${n}&times;${n} block: 3 internal freedoms (one per rod direction), and no turning against the frame beyond the play of the balls`}</span>`); }
+      `<span class="dim">${$('loose').checked ? 'lattice removed: each rod tilts two ways, one at each end' : n === 1 ? 'one cell: 6 internal freedoms, and the rods can drift out of square' : `${n}&times;${n}&times;${n} block: 3 internal freedoms (one per rod direction), held square but for ball play`}</span>`); }
   $('hud').innerHTML = lines.join('<br>');
 }
 
