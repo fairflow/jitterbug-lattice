@@ -71,6 +71,11 @@ summary{cursor:pointer;font-weight:600;font-size:13px;padding:10px 0 6px}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
 .chips button{min-height:30px;font-size:12px;padding:0 9px}
 .chips button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.swatches{display:grid;grid-template-columns:6.2em repeat(3,minmax(0,1fr));align-items:center;gap:8px;margin:5px 0;font-size:12px}
+.swatches>span{color:var(--muted)}
+.swatches label{display:flex;align-items:center;gap:6px;cursor:pointer}
+input[type=color]{width:34px;height:26px;padding:2px;border:1px solid var(--line);border-radius:6px;background:var(--panel);cursor:pointer}
+h3.sub{font-size:12.5px;font-weight:600;margin:10px 0 2px}
 p.note{font-size:12.5px;color:var(--muted);margin:6px 0}
 select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:5px 6px}
 @media (max-width:820px){ .app{grid-template-columns:1fr;height:auto} .viewport{height:62vh} aside{max-height:none} .hud{white-space:normal} }
@@ -128,13 +133,33 @@ select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid va
     </details>
     <details open>
       <summary>Layers</summary>
-      <label class="chk"><input type="checkbox" id="showTri" checked> Triangles (coloured by spin sense)</label>
+      <label class="chk"><input type="checkbox" id="showTri" checked> Triangle faces (coloured by spin sense)</label>
+      <label class="chk"><input type="checkbox" id="showEdges" checked> Triangle edges</label>
       <label class="chk"><input type="checkbox" id="showSpokes" checked> Spin markers (centroid to vertex)</label>
       <label class="chk"><input type="checkbox" id="showRods" checked> Rods</label>
       <label class="chk"><input type="checkbox" id="showBeads" checked> Beads (vertices)</label>
+      <label class="chk"><input type="checkbox" id="showCage" checked> Cage around the tracks (when the tracks are on)</label>
+      <label class="chk"><input type="checkbox" id="showAxes" checked> Axes, top left: x blue, y yellow, z red</label>
       <label class="chk"><input type="checkbox" id="showCo"> Co-jitterbug at the focus cell's +++ corner</label>
       <label class="chk"><input type="checkbox" id="showPaths"> Vertex paths of the focus cell</label>
       <div class="row"><label>Others' opacity</label><input type="range" id="ghost" min="0" max="1" step="0.05" value="0.55"><output id="ghostval">0.55</output></div>
+    </details>
+    <details id="pColours">
+      <summary>Colours</summary>
+      <h3 class="sub">Lattice</h3>
+      <div class="swatches"><span>Rods</span><label><input type="color" id="cRodX" value="#3651c9">x</label><label><input type="color" id="cRodY" value="#d4a915">y</label><label><input type="color" id="cRodZ" value="#c93434">z</label></div>
+      <div class="swatches"><span>Faces, edges</span><label><input type="color" id="cWarm" value="#d9732a">+</label><label><input type="color" id="cCool" value="#2f6bc4">&minus;</label><label><input type="color" id="cEdge" value="#1b232c">edge</label></div>
+      <div class="row"><label for="latBright">Brightness</label><input type="range" id="latBright" min="0.3" max="1.8" step="0.05" value="1"><output id="latBrightval"></output></div>
+      <div class="row"><label for="latSat">Colour</label><input type="range" id="latSat" min="0" max="2" step="0.05" value="1"><output id="latSatval"></output></div>
+      <div class="row"><label for="edgeWidth">Edge width</label><input type="range" id="edgeWidth" min="0.5" max="4" step="0.25" value="1.5"><output id="edgeWidthval"></output></div>
+      <h3 class="sub">Tracks and cage</h3>
+      <div class="swatches"><span>Tracks</span><label><input type="color" id="cTrackX" value="#6fa8ff">x</label><label><input type="color" id="cTrackY" value="#ffd83d">y</label><label><input type="color" id="cTrackZ" value="#ff6b5e">z</label></div>
+      <div class="swatches"><span>Cage</span><label><input type="color" id="cCage" value="#a3a8ad"></label></div>
+      <div class="row"><label for="frBright">Brightness</label><input type="range" id="frBright" min="0.3" max="1.8" step="0.05" value="1"><output id="frBrightval"></output></div>
+      <div class="row"><label for="frSat">Colour</label><input type="range" id="frSat" min="0" max="2" step="0.05" value="1"><output id="frSatval"></output></div>
+      <div class="row"><label for="frOpacity">Opacity</label><input type="range" id="frOpacity" min="0.1" max="1" step="0.05" value="1"><output id="frOpacityval"></output></div>
+      <p class="note">Blue, yellow and red stand for the x-, y- and z-axis. A rod has the colour of the axis it lies along, and so does a track. The balls have the colour of their rod.</p>
+      <div class="chips"><button id="coloursReset">Reset colours</button></div>
     </details>
     <details open>
       <summary>Inside</summary>
@@ -398,9 +423,11 @@ const dl = new THREE.DirectionalLight(0xffffff, 1.6); dl.position.set(3, 5, 4); 
 const fill = new THREE.DirectionalLight(0xffffff, 0.5); fill.position.set(-4, -2, -3); scene.add(fill);
 const world = new THREE.Group(); scene.add(world);
 
+const $ = id => document.getElementById(id);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const COL = { warm: new THREE.Color(css('--warm')), cool: new THREE.Color(css('--cool')), co: new THREE.Color(css('--co')),
-  red: new THREE.Color('#c93434'), blue: new THREE.Color('#3651c9'), yellow: new THREE.Color('#d4a915') };
+// Working colours, set from the Colours panel by applyColours. x, y, z = blue, yellow, red, for rods, tracks and the axes alike.
+const COL = {}; for (const k of ['warm', 'cool', 'co', 'edge', 'cage', 'rodX', 'rodY', 'rodZ', 'trackX', 'trackY', 'trackZ']) COL[k] = new THREE.Color();
+const RODCOL = [COL.rodX, COL.rodY, COL.rodZ], TRACKCOL = [COL.trackX, COL.trackY, COL.trackZ];
 
 const clipPlane = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
 const mkMat = (opacity, clip) => new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: opacity < 1,
@@ -408,8 +435,15 @@ const mkMat = (opacity, clip) => new THREE.MeshStandardMaterial({ vertexColors: 
 const triFocus = new THREE.Mesh(new THREE.BufferGeometry(), mkMat(1, false));
 const triRest = new THREE.Mesh(new THREE.BufferGeometry(), mkMat(0.55, true));
 const triCo = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ color: COL.co, side: THREE.DoubleSide, transparent: true, opacity: 0.85, roughness: 0.3, metalness: 0.3 }));
-const edgeMat = new THREE.LineBasicMaterial({ color: 0x1b232c, transparent: true, opacity: 0.55, clippingPlanes: [clipPlane] });
-const edges = new THREE.LineSegments(new THREE.BufferGeometry(), edgeMat);
+const edges = new THREE.InstancedMesh(new THREE.CylinderGeometry(1, 1, 1, 6, 1), new THREE.MeshStandardMaterial({ roughness: 0.6, clippingPlanes: [clipPlane] }), 1536);   // 4^3 cells x 24 edges
+edges.frustumCulled = false;
+function setEdges(P, unit) {                                         // P: end points in pairs, 6 numbers an edge; unit: size of the picture's unit
+  const M = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), a = new THREE.Vector3(), b = new THREE.Vector3(), S = new THREE.Vector3(), w = 0.006 * +$('edgeWidth').value * unit;
+  let k = 0;
+  for (let i = 0; i < P.length; i += 6) { a.set(P[i], P[i+1], P[i+2]); b.set(P[i+3], P[i+4], P[i+5]); const d = b.clone().sub(a), len = d.length();
+    M.compose(a.add(b).multiplyScalar(0.5), q.setFromUnitVectors(up, d.divideScalar(len)), S.set(w, len, w)); edges.setMatrixAt(k++, M); }
+  edges.count = k; edges.instanceMatrix.needsUpdate = true; edges.visible = $('showEdges').checked;
+}
 const spokes = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x0c1014, clippingPlanes: [clipPlane] }));
 const paths = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x0a8f4f, depthTest: false }));
 const beadGeo = new THREE.SphereGeometry(1, 10, 8);
@@ -422,11 +456,10 @@ world.add(triRest, triFocus, triCo, edges, spokes, paths, beads, rods);
 // and slide along c; at its - end they lie along c, one for each value of b, and slide along b. The frame's edges are the rails.
 // Positions are true-size, measured from the centre of the block; the frame is a cube fixed in space.
 const frame = new THREE.Group(); frame.visible = false; world.add(frame);
-const RODCOL = [COL.blue, COL.yellow, COL.red], STEEL = new THREE.Color('#8b97a3');
-const inst = (geo, count, clip) => { const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.2, clippingPlanes: clip ? [clipPlane] : [] }), count);
+const inst = (geo, count, clip) => { const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0, clippingPlanes: clip ? [clipPlane] : [] }), count);
   m.frustumCulled = false; frame.add(m); return m; };
-// room for the largest block, n = 4: 60 rods, 27 tracks (2 sides and 2 sliders each), 12 frame edges
-const fRods = inst(new THREE.CylinderGeometry(1, 1, 1, 16, 1), 64), fBalls = inst(new THREE.SphereGeometry(1, 32, 20), 128), fBars = inst(new THREE.BoxGeometry(1, 1, 1), 160);
+// room for the largest block, n = 4: 60 rods, 27 tracks (2 bars and 2 sliders each), 12 cage edges
+const fRods = inst(new THREE.CylinderGeometry(1, 1, 1, 16, 1), 64), fBalls = inst(new THREE.SphereGeometry(1, 32, 20), 128), fBars = inst(new THREE.BoxGeometry(1, 1, 1), 108), fCage = inst(new THREE.BoxGeometry(1, 1, 1), 12);
 // ball radius, rod radius, half the gap between the two bars of a track, bar thickness (gap wider than the rod, narrower than the ball)
 const BALL = 0.14, ROD = 0.035, GAP = 0.07, BAR = 0.08, FREE_MAX = 2 * Math.sqrt(EDGE2);                  // FREE_MAX: a cell side never exceeds this when the families slide separately
 const fs = { phase: 0 };
@@ -461,7 +494,7 @@ function rebuildFrame(g, n, centre) {
   }
   const bar = (axis, len, w, pos, col) => { const s = [w, w, w]; s[axis] = len; M.compose(new THREE.Vector3(...pos), q0, S.set(...s)); fBars.setMatrixAt(k, M); fBars.setColorAt(k++, col); };
   for (let f = 0; f < 3; f++) for (const end of [1, -1]) {
-    const along = (f + (end > 0 ? 1 : 2)) % 3, slide = 3 - f - along, col = RODCOL[f].clone().lerp(STEEL, 0.45);
+    const along = (f + (end > 0 ? 1 : 2)) % 3, slide = 3 - f - along, col = TRACKCOL[along];   // the colour of the axis the track lies along
     const rows = end > 0 ? n + 1 : n;
     for (let t = 0; t < rows; t++) for (const s of [1, -1]) {
       const pos = [0, 0, 0]; pos[f] = end * seat; pos[slide] = (t - (rows - 1) / 2) * g.a[slide];
@@ -470,11 +503,14 @@ function rebuildFrame(g, n, centre) {
       M.compose(new THREE.Vector3(...sl), q0, S.set(...w)); fBars.setMatrixAt(k, M); fBars.setColorAt(k++, col);  // the slider on each frame edge
     }
   }
-  for (let ax = 0; ax < 3; ax++) for (const s of [1, -1]) for (const t of [1, -1]) {
-    const pos = [0, 0, 0]; pos[(ax + 1) % 3] = s * rail; pos[(ax + 2) % 3] = t * rail; bar(ax, 2 * rail + 0.1, 0.1, pos, STEEL);
+  let e = 0; for (let ax = 0; ax < 3; ax++) for (const s of [1, -1]) for (const t of [1, -1]) {
+    const pos = [0, 0, 0]; pos[(ax + 1) % 3] = s * rail; pos[(ax + 2) % 3] = t * rail;
+    S.set(0.1, 0.1, 0.1).setComponent(ax, 2 * rail + 0.1); fCage.setMatrixAt(e, M.compose(new THREE.Vector3(...pos), q0, S)); fCage.setColorAt(e++, COL.cage);
   }
-  fRods.count = i; fBalls.count = j; fBars.count = k;
-  for (const m of [fRods, fBalls, fBars]) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
+  fRods.count = i; fBalls.count = j; fBars.count = k; fCage.count = e;
+  fCage.visible = $('showCage').checked;
+  for (const m of [fBars, fCage]) { const o = +$('frOpacity').value; m.material.opacity = o; if (m.material.transparent !== o < 1) { m.material.transparent = o < 1; m.material.needsUpdate = true; } }
+  for (const m of [fRods, fBalls, fBars, fCage]) { m.instanceMatrix.needsUpdate = true; m.instanceColor.needsUpdate = true; }
   fRods.visible = $('showRods').checked;
 }
 
@@ -518,7 +554,6 @@ function insZoom(q) { ins.camera.position.sub(ins.at).multiplyScalar(q).clampLen
 function insShow(on) { $('inspect').checked = on; $('inspect').dispatchEvent(new Event('input')); }
 
 // ---------- state ----------
-const $ = id => document.getElementById(id);
 const st = { u: 0.25, playing: false, dir: 1 };
 let lastFree = null;
 function cellGeom() {
@@ -555,6 +590,49 @@ function triFrame(v) {
 }
 
 let dirty = true;
+// ---------- colours ----------
+const COLOUR_IDS = ['cRodX', 'cRodY', 'cRodZ', 'cWarm', 'cCool', 'cEdge', 'cTrackX', 'cTrackY', 'cTrackZ', 'cCage', 'latBright', 'latSat', 'edgeWidth', 'frBright', 'frSat', 'frOpacity'];
+// brightness b: below 1 towards black, above 1 towards white; colour s: 0 grey, 1 as picked, above 1 stronger
+function tone(c, b, s) { const q = { h: 0, s: 0, l: 0 }; c.getHSL(q, THREE.SRGBColorSpace);
+  return c.setHSL(q.h, Math.min(1, q.s * s), b <= 1 ? q.l * b : q.l + (1 - q.l) * (b - 1), THREE.SRGBColorSpace); }
+function applyColours() {
+  const v = id => +$(id).value, lat = [v('latBright'), v('latSat')], fr = [v('frBright'), v('frSat')];
+  for (const [k, id] of [['rodX', 'cRodX'], ['rodY', 'cRodY'], ['rodZ', 'cRodZ'], ['warm', 'cWarm'], ['cool', 'cCool'], ['edge', 'cEdge']]) tone(COL[k].set($(id).value), ...lat);
+  for (const [k, id] of [['trackX', 'cTrackX'], ['trackY', 'cTrackY'], ['trackZ', 'cTrackZ'], ['cage', 'cCage']]) tone(COL[k].set($(id).value), ...fr);
+  tone(COL.co.set(css('--co')), ...lat);
+  triCo.material.color.copy(COL.co); edges.material.color.copy(COL.edge);
+  axes.arms.forEach((m, i) => m.color.set($(['cRodX', 'cRodY', 'cRodZ'][i]).value));                       // the axes show the picked colours, whatever the brightness
+  document.querySelectorAll('.legend .sw').forEach((el, i) => { el.style.background = '#' + [COL.warm, COL.cool, COL.co][i].getHexString(); });
+}
+function saveColours() { try { localStorage.setItem('jitterbug.colours', JSON.stringify(Object.fromEntries(COLOUR_IDS.map(i => [i, $(i).value])))); } catch (e) {} }
+function loadColours() { try { const s = JSON.parse(localStorage.getItem('jitterbug.colours') || '{}'); for (const i of COLOUR_IDS) if (typeof s[i] === 'string') $(i).value = s[i]; } catch (e) {} }
+
+// ---------- axes, drawn in the top left corner of the view; they turn with the structure ----------
+const axes = (() => {
+  const scene = new THREE.Scene(), group = new THREE.Group(), arms = [], label = [];
+  scene.add(group, new THREE.HemisphereLight(0xffffff, 0x8895a0, 2.2)); const l = new THREE.DirectionalLight(0xffffff, 1.4); l.position.set(3, 5, 4); scene.add(l);
+  group.add(new THREE.Mesh(new THREE.SphereGeometry(0.09, 16, 12), new THREE.MeshStandardMaterial({ color: 0x8a9097 })));
+  for (let i = 0; i < 3; i++) {
+    const mat = new THREE.MeshStandardMaterial({ roughness: 0.5 }), dir = new THREE.Vector3().setComponent(i, 1), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    for (const [geo, at] of [[new THREE.CylinderGeometry(0.035, 0.035, 0.72, 12), 0.36], [new THREE.ConeGeometry(0.1, 0.28, 16), 0.86]]) { const m = new THREE.Mesh(geo, mat); m.position.copy(dir).multiplyScalar(at); m.quaternion.copy(q); group.add(m); }
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64; const cx = cv.getContext('2d');
+    cx.font = '600 48px "IBM Plex Sans", system-ui, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle'; cx.fillStyle = css('--ink'); cx.fillText('xyz'[i], 32, 32);
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false })); s.scale.setScalar(0.42); s.position.copy(dir).multiplyScalar(1.2); group.add(s);
+    arms.push(mat); label.push(s);
+  }
+  return { scene, group, arms, camera: new THREE.OrthographicCamera(-1.45, 1.45, 1.45, -1.45, 0.1, 20) };
+})();
+// After Fit the cube is about half the view's height, so arrows 0.09 of that height stay under a fifth of the cube's side.
+const AXIS_ARROW = 0.09;
+function drawView() {
+  renderer.render(scene, camera);
+  if (!$('showAxes').checked) return;
+  const s = new THREE.Vector2(); renderer.getSize(s); const box = Math.round(2.9 * AXIS_ARROW * s.y);
+  axes.group.quaternion.setFromRotationMatrix(world.matrix);
+  axes.camera.position.copy(camera.position).sub(controls.target).normalize().multiplyScalar(5); axes.camera.up.copy(camera.up); axes.camera.lookAt(0, 0, 0);
+  renderer.autoClear = false; renderer.clearDepth(); renderer.setViewport(4, s.y - box - 4, box, box); renderer.render(axes.scene, axes.camera);
+  renderer.setViewport(0, 0, s.x, s.y); renderer.autoClear = true;
+}
 const ms = { an: null, active: false, kind: 'anim', phase: 0, f: null, dir: 1, g: null };
 function modeJoints() {
   const an = ms.an, md = an.modes[+$('modeSel').value]; if (!md) return an.X;
@@ -565,7 +643,7 @@ function modeJoints() {
   return X;
 }
 function rebuild() {
-  dirty = true;
+  dirty = true; applyColours();
   if (ms.active) return rebuildModes();
   const g = cellGeom(), V = view(g), n = nCells(), tracked = $('tracks').checked, bare = tracked && $('loose').checked;
   const focus = $('focus').value.split(',').map(Number);
@@ -582,9 +660,9 @@ function rebuild() {
   }
   const set = (mesh, pos, col) => { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     if (col) geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals(); mesh.geometry.dispose(); mesh.geometry = geo; };
-  set(triFocus, posF, colF); set(triRest, posR, colR); set(edges, edgeP); set(spokes, spokeP);
+  set(triFocus, posF, colF); set(triRest, posR, colR); set(spokes, spokeP);
   triRest.material.opacity = +$('ghost').value; triRest.material.depthWrite = +$('ghost').value >= 1; triRest.material.transparent = +$('ghost').value < 1;
-  triRest.visible = triFocus.visible = $('showTri').checked; edges.visible = $('showTri').checked;
+  triRest.visible = triFocus.visible = $('showTri').checked; setEdges(edgeP, $('trueSize').checked ? Math.sqrt(6) : 1);
   spokes.visible = $('showSpokes').checked;
   if (bare) triRest.visible = triFocus.visible = edges.visible = spokes.visible = false;
   // beads
@@ -608,9 +686,9 @@ function rebuild() {
       const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, clippingPlanes: [clipPlane] }));
       m.position.copy(a).add(b2).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b2.clone().sub(a).normalize()); rods.add(m); };
     for (let h = -1; h < n; h++) for (let m = 0; m < n; m++) {
-      rod([m*A[0], (h+0.5)*A[1], lo*A[2]], [m*A[0], (h+0.5)*A[1], hi*A[2]], COL.red);      // z-rods
-      rod([lo*A[0], m*A[1], (h+0.5)*A[2]], [hi*A[0], m*A[1], (h+0.5)*A[2]], COL.blue);     // x-rods
-      rod([(h+0.5)*A[0], lo*A[1], m*A[2]], [(h+0.5)*A[0], hi*A[1], m*A[2]], COL.yellow);   // y-rods
+      rod([m*A[0], (h+0.5)*A[1], lo*A[2]], [m*A[0], (h+0.5)*A[1], hi*A[2]], COL.rodZ);      // z-rods
+      rod([lo*A[0], m*A[1], (h+0.5)*A[2]], [hi*A[0], m*A[1], (h+0.5)*A[2]], COL.rodX);     // x-rods
+      rod([(h+0.5)*A[0], lo*A[1], m*A[2]], [(h+0.5)*A[0], hi*A[1], m*A[2]], COL.rodY);   // y-rods
     }
   }
   // vertex paths of the focus cell over the whole cubic motion (straight in the unit view, elliptic arcs at true size)
@@ -665,9 +743,9 @@ function rebuildModes() {
   }
   const set = (mesh, pos, col) => { const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     if (col) geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals(); mesh.geometry.dispose(); mesh.geometry = geo; };
-  set(triFocus, posF, colF); set(triRest, posR, colR); set(edges, edgeP); set(spokes, spokeP);
+  set(triFocus, posF, colF); set(triRest, posR, colR); set(spokes, spokeP);
   triRest.material.opacity = +$('ghost').value; triRest.material.transparent = +$('ghost').value < 1; triRest.material.depthWrite = +$('ghost').value >= 1;
-  triRest.visible = triFocus.visible = edges.visible = $('showTri').checked; spokes.visible = $('showSpokes').checked;
+  triRest.visible = triFocus.visible = $('showTri').checked; setEdges(edgeP, sc === 1 ? g.a[0] / 2.4 : 1); spokes.visible = $('showSpokes').checked;
   const M = new THREE.Matrix4(), bs = 0.03 * (sc === 1 ? g.a[0] / 2.4 : 1);
   for (let q = 0; q < an.J; q++) { M.makeScale(bs, bs, bs); M.setPosition(...P(q)); beads.setMatrixAt(q, M); }
   beads.count = an.J; beads.instanceMatrix.needsUpdate = true; beads.visible = $('showBeads').checked;
@@ -679,9 +757,9 @@ function rebuildModes() {
       const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, transparent: true, opacity: 0.45, clippingPlanes: [clipPlane] }));
       m.position.copy(a).add(b2).multiplyScalar(0.5); m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b2.clone().sub(a).normalize()); rods.add(m); };
     for (let h = -1; h < n; h++) for (let m = 0; m < n; m++) {
-      rod([m*A[0], (h+0.5)*A[1], lo*A[2]], [m*A[0], (h+0.5)*A[1], hi*A[2]], COL.red);
-      rod([lo*A[0], m*A[1], (h+0.5)*A[2]], [hi*A[0], m*A[1], (h+0.5)*A[2]], COL.blue);
-      rod([(h+0.5)*A[0], lo*A[1], m*A[2]], [(h+0.5)*A[0], hi*A[1], m*A[2]], COL.yellow);
+      rod([m*A[0], (h+0.5)*A[1], lo*A[2]], [m*A[0], (h+0.5)*A[1], hi*A[2]], COL.rodZ);
+      rod([lo*A[0], m*A[1], (h+0.5)*A[2]], [hi*A[0], m*A[1], (h+0.5)*A[2]], COL.rodX);
+      rod([(h+0.5)*A[0], lo*A[1], m*A[2]], [(h+0.5)*A[0], hi*A[1], m*A[2]], COL.rodY);
     }
   }
   world.matrixAutoUpdate = false; world.matrix.identity(); world.matrixWorldNeedsUpdate = true;
@@ -781,7 +859,7 @@ function sync() {
   st.u = +$('u').value; $('uval').textContent = st.u.toFixed(3);
   for (const id of ['n', 'speed', 'ghost']) $(id + 'val').textContent = $(id).value;
   $('cutval').textContent = (+$('cut').value).toFixed(2);
-  $('tiltval').textContent = (+$('tilt').value).toFixed(2);
+  for (const id of ['tilt', 'latBright', 'latSat', 'edgeWidth', 'frBright', 'frSat', 'frOpacity']) $(id + 'val').textContent = (+$(id).value).toFixed(2);
   for (const id of ['ux', 'uy', 'uz']) $(id + 'val').textContent = (+$(id).value).toFixed(3);
   rebuild();
 }
@@ -789,6 +867,7 @@ const GEOM = new Set(['u', 'n', 'free', 'ux', 'uy', 'uz']);
 document.querySelectorAll('input,select').forEach(el => el.addEventListener('input', () => {
   if (['modeSel', 'amp'].includes(el.id)) { $('ampval').textContent = (+$('amp').value).toFixed(2); if (ms.active) rebuild(); return; }
   if (GEOM.has(el.id) && ms.active) { ms.active = false; $('modeInfo').textContent = 'Geometry changed: analyse again.'; }
+  if (COLOUR_IDS.includes(el.id)) { sync(); saveColours(); return; }
   const wasOn = frame.visible;                                      // refit the view only when the frame first appears
   // the tracks only mean something at true size, and taking the lattice out only with the tracks on
   if (['tracks', 'loose', 'inspect'].includes(el.id) && el.checked) { $('tracks').checked = $('trueSize').checked = true; if (ms.active) ms.active = false; }
@@ -811,6 +890,7 @@ $('insIn').onclick = () => insZoom(0.75); $('insOut').onclick = () => insZoom(1 
     fBalls.computeBoundingSphere(); const hit = ray.intersectObject(fBalls)[0]; if (!hit) return;
     insFill(); $('insRod').value = hit.instanceId >> 1; $('insEnd').value = hit.instanceId & 1; insShow(true); });
 }
+$('coloursReset').onclick = () => { for (const i of COLOUR_IDS) $(i).value = $(i).defaultValue; sync(); saveColours(); };
 $('reset').onclick = fitCamera;
 $('play').onclick = () => { st.playing = !st.playing; $('play').textContent = st.playing ? 'Pause' : 'Play'; };
 fillFocus();
@@ -818,6 +898,7 @@ fillFocus();
 function resize() { const r = vp.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix(); dirty = true; }
 new ResizeObserver(resize).observe(vp); resize();
 const params = new URLSearchParams(location.search);
+if (!params.has('shot')) loadColours();
 for (const [k, v] of params) { const el = document.getElementById(k); if (!el) continue; if (el.type === 'checkbox') el.checked = v === '1'; else el.value = v; }
 if (params.has('n')) fillFocus();
 if ($('loose').checked || $('inspect').checked) $('tracks').checked = true;
@@ -828,7 +909,7 @@ if (params.has('shot')) { setTimeout(() => { sync(); fitCamera();
     ms.an.modes.forEach((m, k) => { const o = document.createElement('option'); o.value = k; o.textContent = m.label; sel.appendChild(o); });
     sel.value = params.get('mode') || '0'; ms.active = true; ms.phase = Math.PI / 2;
     if (params.has('follow')) { setKind('follow'); ms.f = makeFollower(ms.an, ms.an.modes[+sel.value]); for (let k = 0; k < +params.get('follow'); k++) followStep(ms.an, ms.f, 0.02); }
-    $('p7').open = true; rebuild(); document.body.dataset.modes = JSON.stringify({ m: ms.an.mechanisms, s: ms.an.selfStresses, f: ms.f && { s: ms.f.s, res: ms.f.res, keep: ms.f.minKeep } }); } controls.update(); renderer.render(scene, camera); insRender();
+    $('p7').open = true; rebuild(); document.body.dataset.modes = JSON.stringify({ m: ms.an.mechanisms, s: ms.an.selfStresses, f: ms.f && { s: ms.f.s, res: ms.f.res, keep: ms.f.minKeep } }); } controls.update(); drawView(); insRender();
   const im = new Image(); im.src = renderer.domElement.toDataURL(); im.style.cssText = 'position:absolute;inset:0;width:100%;height:100%'; vp.appendChild(im);
   document.body.dataset.ready = '1'; }, 50); }
 else renderer.setAnimationLoop(now => {
@@ -840,13 +921,13 @@ else renderer.setAnimationLoop(now => {
     $('u').value = st.u; $('uval').textContent = st.u.toFixed(3); rebuild();
   }
   if (frame.visible && $('loose').checked && +$('tilt').value > 0) { fs.phase += dt * 1.6 * +$('speed').value; rebuild(); }
-  if (controls.update() || dirty) { renderer.render(scene, camera); dirty = false; }   // draw only when something changed
+  if (controls.update() || dirty) { drawView(); dirty = false; }   // draw only when something changed
   if (ins.dirty) insRender();
 });
 sync(); fitCamera();
 controls.addEventListener('change', () => { dirty = true; });
 { const el = document.getElementById('status'); if (el) el.remove(); }
-window.__flower = { cellPts, edgeSq, solveFree, cubicCell, FACES, FACE_SENSE, st, rebuild, analyseBlock, ms, frameRods, frameSize, fs, fRods, fBalls, fBars, beads, world, camera, controls, ins };
+window.__flower = { cellPts, edgeSq, solveFree, cubicCell, FACES, FACE_SENSE, st, rebuild, analyseBlock, ms, frameRods, frameSize, fs, fRods, fBalls, fBars, fCage, edges, axes, COL, beads, world, camera, controls, ins };
 </script>
 </body>
 </html>
