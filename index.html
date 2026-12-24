@@ -432,7 +432,7 @@ const BALL = 0.14, ROD = 0.035, GAP = 0.07, BAR = 0.08, FREE_MAX = 2 * Math.sqrt
 const fs = { phase: 0 };
 function frameSize(n) {                                              // big enough for the widest state of the motion
   const reach = n * ($('free').checked ? FREE_MAX : 4) / 2;           // outermost rod from the centre
-  const ball = reach + 0.7, slack = 0.5 / (4 * ball);                // a rod tilted as far as the slider allows reaches this much less far
+  const ball = reach + 0.7, slack = 2 * ball - Math.sqrt(4 * ball * ball - 0.5);                // a rod tilted as far as the slider allows reaches this much less far
   // ball: plane of the ball centres; rail: edges of the frame; seat: middle of the bars, their outer edges just touching a ball pulled in by the slack
   return { ball, rail: ball + 0.2, slack, seat: ball - slack - Math.sqrt(BALL * BALL - GAP * GAP) - BAR / 2 };
 }
