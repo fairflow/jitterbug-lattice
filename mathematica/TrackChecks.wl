@@ -50,6 +50,15 @@ Do[Module[{g = flCubicGeometry[0.25], size, s = flRodEndSizes, worst}, size = fl
    worst = Min@Table[Min[rod[[2, rod[[1]]]], -rod[[3, rod[[1]]]]], {ph, 0., 60., 0.5}, {rod, flFrameRods[g, n, 0.5, ph]}];
    check[Row[{n, "^3 frame: least clearance of a ball from its seat (", worst - (size["ball"] - size["slack"]), ") is not negative"}], worst - (size["ball"] - size["slack"]) >= 0, True]], {n, 1, 4}];
 
+(* colours: flTone leaves a colour alone at {1, 1}, and agrees with the page's values elsewhere; every track has the colour of its axis *)
+check["flTone {1, 1}", Max[Abs[(List @@ flTone[#, {1, 1}]) - N[List @@ #]] & /@ Join[flRodColors, flTrackColors, {flCageColor, flWarm}]], 0., 10^-9];
+check["flTone against the page: greys", Round[255 (List @@@ {flTone[flTrackColors[[1]], {1.5, 0}], flTone[flWarm, {1, 0}], flTone[flCageColor, {1.5, 0}]})], {{219, 219, 219}, {130, 130, 130}, {212, 212, 212}}, 1];
+Module[{groups, axisOf, longest}, 
+  axisOf[c_] := FirstPosition[flTrackColors, t_ /; Max[Abs[N[List @@ t - List @@ c]]] < 10^-6, {0}, {1}, Heads -> False][[1]];  (* 0 for the cage *)
+  longest[Cuboid[p_, q_]] := First@Ordering[Abs[q - p], -1];
+  groups = Cases[flRodFrame[flCubicGeometry[0.25], 2], {c_RGBColor, b_List} /; ! FreeQ[b, Cuboid] :> {axisOf[c], longest[First@Cases[b, _Cuboid, Infinity]]}, Infinity];
+  check["the six sets of tracks have the colour of the axis they lie along", Sort[Select[groups, First[#] > 0 &]], {{1, 1}, {1, 1}, {2, 2}, {2, 2}, {3, 3}, {3, 3}}]];
+
 (* rod tilt from bead play, for no tracks, one end, perpendicular, parallel, crossed *)
 tilts = <|{2, 0.1} -> {1.4622, 1.1394, 0.6519, 1.0206, 0.4527}, {2, 0.199} -> {0.8075, 0.6933, 0.4799, 0.5636, 0.3039}, {2, 0.4} -> {0.9440, 0.5281, 0.4035, 0.3928, 0.2577},
    {3, 0.1} -> {0.5755, 0.3039, 0.2236, 0.2250, 0.1353}, {3, 0.199} -> {0.3357, 0.2496, 0.1886, 0.1892, 0.1188}, {3, 0.4} -> {0.2400, 0.2245, 0.1728, 0.1742, 0.1118}|>;
