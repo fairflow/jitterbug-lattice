@@ -460,7 +460,7 @@ const frame = new THREE.Group(); frame.visible = false; world.add(frame);
 const inst = (geo, count, clip) => { const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ roughness: 0.45, metalness: 0, clippingPlanes: clip ? [clipPlane] : [] }), count);
   m.frustumCulled = false; frame.add(m); return m; };
 // ball and rod radii; bore and wall of a track; angle cut out for the rod; the cage cylinders and the balls in them are the same shape, BIG times larger
-const BALL = 0.14, ROD = 0.035, BORE = 0.15, WALL = 0.035, SLOT = Math.PI / 4, BIG = 1.6, OUTER = BORE + WALL, NODE = 0.42;
+const BALL = 0.09, ROD = 0.024, BORE = 0.097, WALL = 0.02, SLOT = Math.PI / 4, BIG = 1.5, OUTER = BORE + WALL, NODE = 0.26;
 const FREE_MAX = 2 * Math.sqrt(EDGE2);                               // a cell side never exceeds this when the families slide separately
 function slotted(slots) {                                            // cylinder of unit length along y, bore BORE, with a slot SLOT wide centred on each angle given (from x towards z)
   const pos = [], nor = [], quad = (P, N) => {                        // four corners in order round the face, and their outward normals
@@ -486,9 +486,9 @@ const TRACK_PARTS = [fTubes, fStems, fEnds], CAGE_PARTS = [fCage1, fCage2, fCage
 const fs = { phase: 0, hold: [] };                                   // hold: for every ball, rod ends first and then track ends, the cylinder that holds it
 function frameSize(n) {                                              // big enough for the widest state of the motion
   const reach = n * ($('free').checked ? FREE_MAX : 4) / 2;           // outermost rod from the centre
-  const ball = reach + 1.05, play = BORE - BALL;                      // ball: planes of the ball centres, which hold the axes of the tracks and of the cage edges
+  const ball = reach + 0.85, play = BORE - BALL;                      // ball: planes of the ball centres, which hold the axes of the tracks and of the cage edges
   // tube: half-length of a track's cylinder, stopping short of the cage; swing: how far a rod end can move at each end before the rod, leaning, has used up the play of both balls
-  return { ball, tube: ball - BIG * OUTER - 0.06, swing: Math.min(0.5, Math.sqrt(4 * ball * play - 2 * play * play)) };
+  return { ball, tube: ball - BIG * OUTER - 0.04, swing: Math.min(0.5, Math.sqrt(4 * ball * play - 2 * play * play)) };
 }
 function frameRods(g, n, tilt, phase) {                              // the two ball centres of every rod
   const { ball } = frameSize(n), out = [];
@@ -522,7 +522,7 @@ function rebuildFrame(g, n, centre) {
     for (const s of [1, -1]) for (const t of [1, -1]) {
       const pos = e(p, s * H).add(e(q, t * H)), both = s > 0 && t < 0, none = s < 0 && t > 0, mesh = both ? fCage2 : none ? fCage0 : fCage1;
       const x = both || none ? e(q) : s > 0 ? e(q, -1) : e(p);        // where both sets of tracks meet, the second slot faces -p
-      cage[[d, s, t]] = { mesh, i: slot(mesh, pos, d, H - 0.3, x, BIG, COL.cage), pos, half: H - 0.3, axis: d, x, k: BIG };
+      cage[[d, s, t]] = { mesh, i: slot(mesh, pos, d, H - 0.19, x, BIG, COL.cage), pos, half: H - 0.19, axis: d, x, k: BIG };
     } }
   for (const x of [1, -1]) for (const y of [1, -1]) for (const z of [1, -1]) sphere(fNodes, V(x * H, y * H, z * H), NODE, COL.cage);
   const tracks = {}, ends = [];
@@ -533,7 +533,7 @@ function rebuildFrame(g, n, centre) {
       const pos = e(f, end * H).add(e(slide, (t - (rows - 1) / 2) * g.a[slide])), x = e(f, -end);   // the slot faces the lattice
       tracks[[f, end, t]] = { mesh: fTubes, i: slot(fTubes, pos, along, tube, x, 1, col), pos, half: tube, axis: along, x, k: 1 };
       for (const s of [1, -1]) {
-        const at = l => pos.clone().add(e(along, s * l)); cyl(fStems, at(tube), at(tube + 0.03), OUTER, col); cyl(fStems, at(tube), at(H), BIG * ROD, col); sphere(fEnds, at(H), BIG * BALL, col);
+        const at = l => pos.clone().add(e(along, s * l)); cyl(fStems, at(tube), at(tube + 0.02), OUTER, col); cyl(fStems, at(tube), at(H), BIG * ROD, col); sphere(fEnds, at(H), BIG * BALL, col);
         const key = [0, 0]; key[(f - slide + 2) % 3] = end; key[(along - slide + 2) % 3] = s; ends.push(cage[[slide, ...key]]);
       }
     } }
@@ -564,7 +564,7 @@ function insUpdate() {
   if (!ins.renderer) {
     ins.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     ins.renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); ins.renderer.localClippingEnabled = true; $('insPane').appendChild(ins.renderer.domElement);
-    ins.camera.up.set(0, 0, 1); ins.controls = new OrbitControls(ins.camera, ins.renderer.domElement); ins.controls.enablePan = false; ins.controls.minDistance = 0.45; ins.controls.maxDistance = 14;
+    ins.camera.up.set(0, 0, 1); ins.controls = new OrbitControls(ins.camera, ins.renderer.domElement); ins.controls.enablePan = false; ins.controls.minDistance = 0.3; ins.controls.maxDistance = 14;
     ins.controls.addEventListener('change', () => { ins.dirty = true; });
     new ResizeObserver(insResize).observe($('insPane')); insResize();
   }
@@ -572,8 +572,8 @@ function insUpdate() {
   const p = insBall(), key = `${$('insRod').value},${$('insEnd').value},${nCells()}`; if (!p) return;
   if (key !== ins.key) {                                              // a new ball: look nearly along the cylinder that holds it, into the cut end
     const { axis, x, k } = fs.hold[insIndex()], side = x.clone().cross(new THREE.Vector3().setComponent(axis, 1));
-    ins.camera.position.copy(p).add(new THREE.Vector3().setComponent(axis, 1).addScaledVector(side, 0.45).addScaledVector(x, 0.25).normalize().multiplyScalar(2 * k)); ins.key = key;
-    const mm = r => (2 * k * r).toFixed(2);
+    ins.camera.position.copy(p).add(new THREE.Vector3().setComponent(axis, 1).addScaledVector(side, 0.45).addScaledVector(x, 0.25).normalize().multiplyScalar(1.2 * k)); ins.key = key;
+    const mm = r => (2 * k * r).toFixed(3);
     $('insNote').textContent = `Ball \u00d8 ${mm(BALL)} in a bore \u00d8 ${mm(BORE)}; ${k > 1 ? 'stem' : 'rod'} \u00d8 ${mm(ROD)} in a slot ${mm(BORE * Math.sin(SLOT / 2))} wide (triangle edge 2.45). Drag to turn, scroll or pinch to zoom.`;
   } else ins.camera.position.add(p).sub(ins.at);                      // the same end: move with the ball
   ins.at.copy(p); ins.controls.target.copy(p); ins.controls.update(); ins.dirty = true;
@@ -587,9 +587,9 @@ function insRender() { ins.dirty = false; if (!ins.renderer || $('inspector').hi
   const h = $('insCut').checked && fs.hold[insIndex()], whole = new THREE.Matrix4();   // cut open: this view alone draws the cylinder only as far as the ball
   if (h) { h.mesh.getMatrixAt(h.i, whole); const c = h.pos.getComponent(h.axis), to = ins.at.clone().applyMatrix4(world.matrix.clone().invert()).sub(frame.position).getComponent(h.axis), half = (to - c + h.half) / 2;
     const m = whole.clone(), at = new THREE.Vector3().setFromMatrixPosition(whole).setComponent(h.axis, to - half); m.scale(new THREE.Vector3(1, half / h.half, 1)).setPosition(at); h.mesh.setMatrixAt(h.i, m); h.mesh.instanceMatrix.needsUpdate = true; }
-  scene.fog = new THREE.Fog(css('--view'), d + 0.3 * h0(), far); ins.renderer.render(scene, ins.camera); scene.fog = null;
+  scene.fog = new THREE.Fog(css('--view'), d + 0.2 * h0(), far); ins.renderer.render(scene, ins.camera); scene.fog = null;
   if (h) { h.mesh.setMatrixAt(h.i, whole); h.mesh.instanceMatrix.needsUpdate = true; } }   // what lies well behind the ball fades out
-function insZoom(q) { ins.camera.position.sub(ins.at).multiplyScalar(q).clampLength(0.45, 14).add(ins.at); ins.controls.update(); ins.dirty = true; }
+function insZoom(q) { ins.camera.position.sub(ins.at).multiplyScalar(q).clampLength(0.3, 14).add(ins.at); ins.controls.update(); ins.dirty = true; }
 function insShow(on) { $('inspect').checked = on; $('inspect').dispatchEvent(new Event('input')); }
 
 // ---------- state ----------
