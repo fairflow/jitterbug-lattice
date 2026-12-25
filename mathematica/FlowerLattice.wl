@@ -397,7 +397,7 @@ flClipSegment[{p_, q_}, {nrm_, off_}] := With[{dp = nrm . p + off, dq = nrm . q 
 
 
 (* ::Text:: *)
-(*flScene[g, opts] draws what the page draws. Options, with the page's control in brackets: "n" (cells / side), "trueSize" (true size), "ride" (ride a triangle), "triangles", "spokes", "rods", "beads", "co" (co-jitterbug at the focus cell's +++ corner), "paths" (vertex paths of the focus cell), "ghost" (others' opacity), "focus" (focus cell, {i, j, k} from 0), "cutAxis" (None, "x", "y", "z", "d") and "cut" (cut at, 0 to 1). In the unit view each coordinate is divided by the cell side, so the rods stand still; at true size the edge is Sqrt[6]. "edges" draws the edges of the triangles ("edgeWidth" in points). Rods along x, y, z are blue, yellow, red (flRodColors), and "latticeTone" -> {brightness, colour strength} adjusts all the lattice colours through flTone. "tracks" and "loose" add the rod frame of section 4.5. The page also draws small x, y, z axes in a corner of the view, which are not drawn here. "joints" -> X draws the block with its joints at X instead (the mode viewer). flLatticeGraphics[u, opts] is flScene[flCubicGeometry[u], opts].*)
+(*flScene[g, opts] draws what the page draws. Options, with the page's control in brackets: "n" (cells / side), "trueSize" (true size), "ride" (ride a triangle), "triangles", "spokes", "rods", "beads", "co" (co-jitterbug at the focus cell's +++ corner), "paths" (vertex paths of the focus cell), "ghost" (others' opacity), "focus" (focus cell, {i, j, k} from 0), "cutAxis" (None, "x", "y", "z", "d") and "cut" (cut at, 0 to 1). In the unit view each coordinate is divided by the cell side, so the rods stand still; at true size the edge is Sqrt[6]. "edges" draws the edges of the triangles ("edgeWidth" in points). Rods along x, y, z are blue, yellow, red (flRodColors), and "latticeTone" -> {brightness, colour strength} adjusts all the lattice colours through flTone. "tracks" and "loose" add the rod frame of section 4.5. Everything of one colour and opacity is drawn as one primitive with many parts, because drawing time depends mostly on the number of primitives: the triangles come from flDrawBlock[n], which lists the corners of the cells by number and is kept for each n, and flBlock is used only when joints are given. The page also draws small x, y, z axes in a corner of the view, which are not drawn here. "joints" -> X draws the block with its joints at X instead (the mode viewer). flLatticeGraphics[u, opts] is flScene[flCubicGeometry[u], opts].*)
 
 
 (* ::Input::Initialization:: *)
@@ -415,44 +415,67 @@ Options[flScene] = {"n" -> 2, "trueSize" -> False, "ride" -> False, "triangles" 
    "beads" -> True, "co" -> False, "paths" -> False, "ghost" -> 0.55, "focus" -> Automatic, "cutAxis" -> None, "cut" -> 0.6,
    "joints" -> None, "rodOpacity" -> 1, "tracks" -> False, "loose" -> False, "tilt" -> 0.7, "phase" -> 0,
    "edges" -> True, "edgeWidth" -> 1.5, "cage" -> True, "latticeTone" -> {1, 1}, "frameTone" -> {1, 1}, "frameOpacity" -> 1, "rodColors" -> Automatic, "trackColors" -> Automatic, "label" -> None, ImageSize -> 460};
-flScene[g_Association, OptionsPattern[]] := Module[{n = OptionValue["n"], view, block, X, focus, side, plane, tris, isF,
-    triG, spokeG, rodG, rodTube, beadG, coG, pathG, frameG, edgeG, rodCols, latTone, tracked, bare, trueSize, ride, a = g["a"], r, lo, hi},
-  rodCols = Replace[OptionValue["rodColors"], Automatic :> flRodColors]; latTone = c_RGBColor :> flTone[c, OptionValue["latticeTone"]];
+(* for drawing: the corners of the n^3 cells and their triangles, straight from the cell numbers without looking for shared joints.
+   "corners" has {cell, vertex of flPts} for every corner; "triangles" indexes it; "beads" are the corners left when those that two
+   cells share for every u are counted once. All of it depends on n only, so it is kept. *)
+flDrawBlock[n_Integer] := flDrawBlock[n] = Module[{cells = Tuples[Range[0, n - 1], 3], first},
+  first = Values@PositionIndex[Round[Flatten[Table[c + v, {c, cells}, {v, flUnitPts[0.1]}], 1], 10.^-6]][[All, 1]];
+  <|"cells" -> Developer`ToPackedArray[Flatten[ConstantArray[#, 12] & /@ cells, 1]], "vertices" -> Flatten[ConstantArray[Range[12], n^3]],
+    "triangles" -> Developer`ToPackedArray[Flatten[Table[12 (m - 1) + flFaces, {m, n^3}], 1]], "beads" -> first,
+    "cell" -> Flatten[ConstantArray[#, 8] & /@ Range[n^3]], "sense" -> Flatten[ConstantArray[flFaceSense, n^3]]|>];
+flCellNumber[{i_, j_, k_}, n_] := (i n + j) n + k;  (* from 0, in the order of flDrawBlock *)
+(* line pieces {{p, q}, ...} on the kept side of the plane, as one Line; only the pieces that cross it are cut one at a time *)
+flClippedLines[{}, _] := {};
+flClippedLines[segs_, None] := Line[segs];
+flClippedLines[segs_, plane : {nrm_, off_}] := Module[{in = Total[UnitStep[segs . nrm + off], {2}], l},
+  l = Join[Pick[segs, in, 2], DeleteCases[flClipSegment[#, plane] & /@ Pick[segs, in, 1], {}]]; If[l === {}, {}, Line[l]]];
+flScene[g_Association, OptionsPattern[]] := Module[{n = OptionValue["n"], view, scale, X, focus, side, plane, idx, sense, inFocus, beads, tris, faces,
+    triG, spokeG, rodG, rodTube, beadG, coG, pathG, frameG, edgeG, rodCols, tone, tracked, bare, trueSize, ride, a = g["a"], r, lo, hi},
+  rodCols = Replace[OptionValue["rodColors"], Automatic :> flRodColors]; tone[c_] := flTone[c, OptionValue["latticeTone"]];
   bare = TrueQ[OptionValue["loose"]]; tracked = bare || TrueQ[OptionValue["tracks"]]; trueSize = tracked || OptionValue["trueSize"];
   view = If[trueSize, Function[gg, Identity], Function[gg, Function[x, x/gg["a"]]]];
   focus = Replace[OptionValue["focus"], Automatic :> ConstantArray[Floor[(n - 1)/2], 3]];
-  block = flBlock[g, n];
-  X = Replace[OptionValue["joints"], None :> flBlockJoints[block, g]];
+  scale = If[trueSize, {1., 1., 1.}, 1/a];
   side = If[trueSize, a[[1]], 1.];
   plane = flCutPlane[OptionValue["cutAxis"], OptionValue["cut"], n, side];
-  tris = {#["sense"], #["cell"] === focus, view[g] /@ X[[#["ids"]]]} & /@ block["triangles"];
-  triG = If[OptionValue["triangles"], {
-     {EdgeForm[], Opacity[OptionValue["ghost"]],
-      With[{c = flClipPolygon[#[[3]], plane]}, If[Length[c] >= 3, {If[#[[1]] > 0, flWarm, flCool], Polygon[c]}, Nothing]] & /@ Select[tris, ! #[[2]] &]},
-     {EdgeForm[], {If[#[[1]] > 0, flWarm, flCool], Polygon[#[[3]]]} & /@ Select[tris, #[[2]] &]}}, {}];
-  edgeG = If[OptionValue["edges"], {flEdgeColor, AbsoluteThickness[OptionValue["edgeWidth"]],
-     Table[With[{c = flClipSegment[t[[3, ij]], plane]}, If[c === {}, Nothing, Line[c]]], {t, tris}, {ij, {{1, 2}, {2, 3}, {3, 1}}}]}, {}];
-  spokeG = If[OptionValue["spokes"], {GrayLevel[0.05], AbsoluteThickness[1.6],
-     With[{c = flClipSegment[{Mean[#[[3]]], #[[3, 1]]}, plane]}, If[c === {}, Nothing, Line[c]]] & /@ tris}, {}];
-  beadG = If[OptionValue["beads"], {GrayLevel[0.12], Sphere[Select[view[g] /@ X, plane === None || plane[[1]] . # + plane[[2]] >= 0 &], 0.019 side]}, {}];
+  If[bare, tris = {},
+   If[OptionValue["joints"] === None,
+    With[{b = flDrawBlock[n]}, X = flCellPts[g][[b["vertices"]]] + b["cells"] . DiagonalMatrix[a]; beads = X[[b["beads"]]];
+     {idx, sense, inFocus} = {b["triangles"], b["sense"], 1 - Unitize[b["cell"] - 1 - flCellNumber[focus, n]]};
+     (* one face of the co-jitterbug lies exactly on a triangle of the focus cell: leave that triangle to it *)
+     If[OptionValue["co"], inFocus[[8 flCellNumber[focus, n] + First@FirstPosition[flFaceOctant, {1, 1, 1}]]] = 2]],
+    With[{b = flBlock[g, n]["triangles"]}, X = beads = N@OptionValue["joints"];
+     {idx, sense, inFocus} = {b[[All, "ids"]], b[[All, "sense"]], Boole[# === focus] & /@ b[[All, "cell"]]}]];
+   X = X . DiagonalMatrix[scale]; beads = beads . DiagonalMatrix[scale];
+   tris = Partition[X[[Flatten[idx]]], 3]];
+  (* the triangles of one colour as one Polygon; the focus cell is never cut *)
+  faces[s_, f_] := Module[{l = Pick[tris, 3 inFocus + sense, 3 f + s], in},
+    If[f == 0 && plane =!= None && l =!= {}, in = Total[UnitStep[l . plane[[1]] + plane[[2]]], {2}];
+     l = Join[Pick[l, in, 3], Select[flClipPolygon[#, plane] & /@ Pick[l, in, 1 | 2], Length[#] >= 3 &]]];
+    If[l === {}, {}, {tone[If[s > 0, flWarm, flCool]], Polygon[l]}]];
+  triG = If[OptionValue["triangles"] && ! bare, {EdgeForm[], {Opacity[OptionValue["ghost"]], faces[1, 0], faces[-1, 0]}, {faces[1, 1], faces[-1, 1]}}, {}];
+  edgeG = If[OptionValue["edges"] && ! bare, {tone[flEdgeColor], AbsoluteThickness[OptionValue["edgeWidth"]],
+     flClippedLines[Partition[Flatten[tris[[All, {1, 2, 2, 3, 3, 1}]], 1], 2], plane]}, {}];
+  spokeG = If[OptionValue["spokes"] && ! bare, {GrayLevel[0.05], AbsoluteThickness[1.6],
+     flClippedLines[Transpose[{Total[tris, {2}]/3, tris[[All, 1]]}], plane]}, {}];
+  beadG = If[OptionValue["beads"] && ! bare, {GrayLevel[0.12], Sphere[If[plane === None, beads, Pick[beads, UnitStep[beads . plane[[1]] + plane[[2]]], 1]], 0.019 side]}, {}];
   {lo, hi} = {-0.5, n - 0.5}; r = 0.008 side;  (* bead and rod sizes as on the page: 0.045 and 0.019 of its 2.4 cell *)
-  rodTube[col_, ends_] := With[{c = flClipSegment[view[g] /@ ends, plane]}, If[c === {}, Nothing, {col, Tube[c, r]}]];
-  rodG = If[OptionValue["rods"] && ! tracked, {Opacity[OptionValue["rodOpacity"]], Flatten@Table[{
-       rodTube[rodCols[[3]], {{m a[[1]], (h + 0.5) a[[2]], lo a[[3]]}, {m a[[1]], (h + 0.5) a[[2]], hi a[[3]]}}],
-       rodTube[rodCols[[1]], {{lo a[[1]], m a[[2]], (h + 0.5) a[[3]]}, {hi a[[1]], m a[[2]], (h + 0.5) a[[3]]}}],
-       rodTube[rodCols[[2]], {{(h + 0.5) a[[1]], lo a[[2]], m a[[3]]}, {(h + 0.5) a[[1]], hi a[[2]], m a[[3]]}}]},
-      {h, -1, n - 1}, {m, 0, n - 1}]}, {}];
-  coG = If[OptionValue["co"] && OptionValue["joints"] === None,
-    {flCoColor, Opacity[0.85], Table[With[{cell = focus + (1 - flFaceOctant[[f]])/2},
+  rodTube[f_, ends_] := With[{l = flClippedLines[Flatten[Table[# scale & /@ ends[h, m], {h, -1, n - 1}, {m, 0, n - 1}], 1], plane]},
+    If[l === {}, {}, {tone[rodCols[[f]]], Tube[First[l], r]}]];
+  rodG = If[OptionValue["rods"] && ! tracked, {Opacity[OptionValue["rodOpacity"]],
+      rodTube[3, Function[{h, m}, {{m a[[1]], (h + 0.5) a[[2]], lo a[[3]]}, {m a[[1]], (h + 0.5) a[[2]], hi a[[3]]}}]],
+      rodTube[1, Function[{h, m}, {{lo a[[1]], m a[[2]], (h + 0.5) a[[3]]}, {hi a[[1]], m a[[2]], (h + 0.5) a[[3]]}}]],
+      rodTube[2, Function[{h, m}, {{(h + 0.5) a[[1]], lo a[[2]], m a[[3]]}, {(h + 0.5) a[[1]], hi a[[2]], m a[[3]]}}]]}, {}];
+  coG = If[OptionValue["co"] && ! bare && OptionValue["joints"] === None,
+    {tone[flCoColor], Opacity[0.85], Table[With[{cell = focus + (1 - flFaceOctant[[f]])/2},
        Polygon[view[g] /@ (flCellPts[g][[flFaces[[f]]]] + ConstantArray[cell a, 3])]], {f, 8}]}, {}];
-  pathG = If[OptionValue["paths"] && OptionValue["joints"] === None,
-    {RGBColor["#0a8f4f"], AbsoluteThickness[2], Table[Line[Table[With[{gs = flCubicGeometry[0.5 s/48]},
-         view[gs][flCellPts[gs][[v]] + focus gs["a"]]], {s, 0, 48}]], {v, 12}]}, {}];
-  If[bare, triG = edgeG = spokeG = beadG = coG = pathG = {}];
+  pathG = If[OptionValue["paths"] && ! bare && OptionValue["joints"] === None,
+    {RGBColor["#0a8f4f"], AbsoluteThickness[2], Line[Transpose[Table[With[{gs = flCubicGeometry[0.5 s/48]},
+         view[gs] /@ (flCellPts[gs] + ConstantArray[focus gs["a"], 12])], {s, 0, 48}]]]}, {}];
   frameG = If[tracked, GeometricTransformation[flRodFrame[g, n, If[bare, flFrameSize[g, n]["swing"] OptionValue["tilt"], 0], OptionValue["phase"], "cage" -> OptionValue["cage"], "latticeTone" -> OptionValue["latticeTone"],
       "frameTone" -> OptionValue["frameTone"], "frameOpacity" -> OptionValue["frameOpacity"], "rodColors" -> rodCols, "trackColors" -> OptionValue["trackColors"]], TranslationTransform[(n - 1)/2 a]], {}];
   ride = If[TrueQ[OptionValue["ride"]], flRideTransform[If[KeyExistsQ[g, "t"], flCubicGeometry[0.25], g], g, focus, view], TransformationFunction[IdentityMatrix[4]]];
-  Graphics3D[GeometricTransformation[{{triG, edgeG, spokeG, rodG, beadG, coG} /. latTone, pathG, frameG}, ride],
+  Graphics3D[GeometricTransformation[{triG, edgeG, spokeG, rodG, beadG, coG, pathG, frameG}, ride],
    Boxed -> False, Lighting -> "Neutral", SphericalRegion -> True, ViewPoint -> {2.6, 1.9, 2.1},
    PlotLabel -> OptionValue["label"], ImageSize -> OptionValue[ImageSize]]];
 Options[flLatticeGraphics] = Options[flScene];
@@ -527,7 +550,7 @@ flModeLabel[an_Association, k_Integer, follow_: None] := Module[{md = an["modes"
 
 
 (* ::Text:: *)
-(*With tilt > 0 each rod is swung the two ways the tracks leave free when the lattice is absent: along b at its + end and along c at its - end, keeping its length. flFrameRods gives {family, + ball, - ball} for every rod. flFrameCylinders gives the slotted cylinders as associations: "centre", "axis", "half" (half-length), "slots" (unit vectors), "scale", and for a track "family" and "end". flRodEndDetail[g, n, k, end] is the page's close-up of one rod end, with the track cut open at the ball: rod k in the order of flFrameRods, end 1 or -1, with the options "width" for the zoom and "cut" -> False for the whole track. flTrackEndDetail[g, n, k, side] shows the ball at one end of track k in its cage cylinder. In flScene the option "tracks" -> True adds the frame (and sets true size), "loose" -> True leaves the lattice out, and "tilt" (0 to 1, a fraction of the swing) and "phase" set the swing. Rods and tracks follow one colour convention: blue, yellow, red for the axis x, y, z along which each lies, with lighter colours for the tracks (flTrackColors); the cage is grey. "cage" -> False leaves the cage out, and "frameTone" and "frameOpacity" adjust the tracks and cage apart from the lattice.*)
+(*With tilt > 0 each rod is swung the two ways the tracks leave free when the lattice is absent: along b at its + end and along c at its - end, keeping its length. flFrameRods gives {family, + ball, - ball} for every rod. flFrameCylinders gives the slotted cylinders as associations: "centre", "axis", "half" (half-length), "slots" (unit vectors), "scale", and for a track "family" and "end". flSlottedCylinders[list] draws any number of them as one mesh (flSlottedCylinder one, or a stretch of one), placed from the cross-section flCylinderSection, which is computed once for each axis, set of slots and scale. flRodEndDetail[g, n, k, end] is the page's close-up of one rod end, with the track cut open at the ball: rod k in the order of flFrameRods, end 1 or -1, with the options "width" for the zoom and "cut" -> False for the whole track. flTrackEndDetail[g, n, k, side] shows the ball at one end of track k in its cage cylinder. In flScene the option "tracks" -> True adds the frame (and sets true size), "loose" -> True leaves the lattice out, and "tilt" (0 to 1, a fraction of the swing) and "phase" set the swing. Rods and tracks follow one colour convention: blue, yellow, red for the axis x, y, z along which each lies, with lighter colours for the tracks (flTrackColors); the cage is grey. "cage" -> False leaves the cage out, and "frameTone" and "frameOpacity" adjust the tracks and cage apart from the lattice.*)
 
 
 (* ::Input::Initialization:: *)
@@ -553,29 +576,45 @@ flFrameCylinders[g_Association, n_Integer] := Module[{a = g["a"], size = flFrame
   cage = Flatten@Table[With[{p = e[[Mod[d + 1, 3, 1]]], q = e[[Mod[d + 2, 3, 1]]]},
      <|"centre" -> H (s p + t q), "axis" -> d, "half" -> H - 0.3, "slots" -> Join[If[s > 0, {-t q}, {}], If[t < 0, {-s p}, {}]], "scale" -> flRodEndSizes["big"]|>], {d, 3}, {s, {1, -1}}, {t, {1, -1}}];
   <|"tracks" -> tracks, "cage" -> cage|>];
-(* the walls of a slotted cylinder from lo to hi along its axis, measured from its centre *)
-flSlottedCylinder[cyl_Association, {lo_, hi_}] := Module[{e = N@IdentityMatrix[3], s = flRodEndSizes, k = cyl["scale"], i = cyl["axis"], x, y, angles, arcs, at, r0, r1, wall, ends, sides},
+(* the walls of slotted cylinders as one mesh. flCylinderSection is the part all cylinders with the same axis, slots and scale share,
+   kept once made: "cross", the vertices' positions across the axis; "far", 0 at the lower end and 1 at the upper; "normals"; and
+   "quads", four vertex numbers per facet. Outer wall, inner wall, end faces and slot sides have vertices of their own, so the
+   edges between them stay sharp; end faces and slot sides are ordered to agree with their normals, or they would be lit from behind. *)
+flCylinderSection[i_Integer, slots_List, k_, s_Association] := flCylinderSection[i, slots, k, s] = Module[{e = N@IdentityMatrix[3], x, y, r0, r1, angles, arcs, parts, sizes},
   x = e[[Mod[i + 1, 3, 1]]]; y = e[[Mod[i + 2, 3, 1]]]; r0 = k s["bore"]; r1 = k (s["bore"] + s["wall"]);
-  at[r_, w_, h_] := cyl["centre"] + h e[[i]] + r (Cos[w] x + Sin[w] y);
-  angles = Sort[N@Mod[ArcTan[#.x, #.y] & /@ cyl["slots"], 2 Pi]];
+  angles = Sort[N@Mod[ArcTan[#.x, #.y] & /@ slots, 2 Pi]];
   arcs = If[angles === {}, {{0., 2. Pi}}, Transpose[{angles + s["slot"]/2, RotateLeft[angles] + ReplacePart[ConstantArray[0, Length[angles]], -1 -> 2 Pi] - s["slot"]/2}]];
-  Table[With[{w = Subdivide[arc[[1]], arc[[2]], Ceiling[(arc[[2]] - arc[[1]])/(Pi/20)]]},
-    wall = Table[Polygon[{at[r, w[[j]], lo], at[r, w[[j + 1]], lo], at[r, w[[j + 1]], hi], at[r, w[[j]], hi]},
-       VertexNormals -> With[{m = If[r === r1, 1, -1]}, m {Cos[#] x + Sin[#] y, Cos[#2] x + Sin[#2] y, Cos[#2] x + Sin[#2] y, Cos[#] x + Sin[#] y} &[w[[j]], w[[j + 1]]]]], {r, {r1, r0}}, {j, Length[w] - 1}];
-    ends = Table[Polygon[{at[r0, w[[j]], h], at[r0, w[[j + 1]], h], at[r1, w[[j + 1]], h], at[r1, w[[j]], h]}], {h, {lo, hi}}, {j, Length[w] - 1}];
-    sides = If[angles === {}, {}, Polygon[{at[r0, #, lo], at[r1, #, lo], at[r1, #, hi], at[r0, #, hi]}] & /@ arc];
-    {wall, ends, sides}], {arc, arcs}]];
+  parts = Flatten[Table[Module[{w = Subdivide[arc[[1]], arc[[2]], Ceiling[(arc[[2]] - arc[[1]])/(Pi/20)]], d, m, strip, side},
+      m = Length[w]; d = Outer[Times, Cos[w], x] + Outer[Times, Sin[w], y];
+      strip = Table[{j, j + 1, m + j + 1, m + j}, {j, m - 1}];
+      side[j_, sgn_, quad_] := {{r0, r1, r1, r0} ConstantArray[d[[j]], 4], {0, 0, 1, 1}, ConstantArray[sgn (-Sin[w[[j]]] x + Cos[w[[j]]] y), 4], {quad}};
+      Join[{{Join[r1 d, r1 d], Join[0 w, 0 w + 1], Join[d, d], strip}, {Join[r0 d, r0 d], Join[0 w, 0 w + 1], -Join[d, d], strip},
+        {Join[r0 d, r1 d], Join[0 w, 0 w], ConstantArray[-e[[i]], 2 m], strip}, {Join[r0 d, r1 d], Join[0 w, 0 w] + 1, ConstantArray[e[[i]], 2 m], Reverse /@ strip}},
+       If[angles === {}, {}, {side[1, -1, {1, 2, 3, 4}], side[m, 1, {4, 3, 2, 1}]}]]], {arc, arcs}], 1];
+  sizes = Length /@ parts[[All, 2]];
+  <|"cross" -> N@Join @@ parts[[All, 1]], "far" -> N@Join @@ parts[[All, 2]], "normals" -> N@Join @@ parts[[All, 3]],
+    "quads" -> Developer`ToPackedArray[Join @@ (parts[[All, 4]] + Most[FoldList[Plus, 0, sizes]])]|>];
+(* {vertices, normals, quads} of one cylinder from lo to hi along its axis, measured from its centre *)
+flCylinderMesh[cyl_Association, {lo_, hi_}] := With[{c = flCylinderSection[cyl["axis"], cyl["slots"], cyl["scale"], flRodEndSizes], ax = N@UnitVector[3, cyl["axis"]]},
+  {c["cross"] + ConstantArray[cyl["centre"] + lo ax, Length[c["far"]]] + (hi - lo) Outer[Times, c["far"], ax], c["normals"], c["quads"]}];
+flMeshGraphics[meshes_List] := GraphicsComplex[Join @@ meshes[[All, 1]],
+  Polygon[Join @@ (meshes[[All, 3]] + Most[FoldList[Plus, 0, Length /@ meshes[[All, 1]]]])], VertexNormals -> Join @@ meshes[[All, 2]]];
+flSlottedCylinder[cyl_Association, {lo_, hi_}] := flMeshGraphics[{flCylinderMesh[cyl, {lo, hi}]}];
 flSlottedCylinder[cyl_Association] := flSlottedCylinder[cyl, cyl["half"] {-1, 1}];
-(* what a track carries at each end: a disc closing the cylinder, a stem, and the ball that runs in the cage *)
-flTrackEnd[cyl_Association, H_, side_] := With[{s = flRodEndSizes, at = Function[l, cyl["centre"] + side l N@UnitVector[3, cyl["axis"]]], h = cyl["half"]},
-  {Cylinder[{at[h], at[h + 0.03]}, s["bore"] + s["wall"]], Cylinder[{at[h], at[H]}, s["big"] s["rod"]], Sphere[at[H], s["big"] s["ball"]]}];
+flSlottedCylinders[cyls_List] := flMeshGraphics[flCylinderMesh[#, #["half"] {-1, 1}] & /@ cyls];
+(* what tracks of equal length carry at their ends: discs closing the cylinders, stems, and the balls that run in the cage *)
+flTrackEnds[cyls_List, H_] := Module[{s = flRodEndSizes, h = First[cyls]["half"], at},
+  at[l_] := Flatten[Table[c["centre"] + side l N@UnitVector[3, c["axis"]], {c, cyls}, {side, {1, -1}}], 1];
+  {Cylinder[Transpose[{at[h], at[h + 0.03]}], s["bore"] + s["wall"]], Cylinder[Transpose[{at[h], at[H]}], s["big"] s["rod"]], Sphere[at[H], s["big"] s["ball"]]}];
 Options[flRodFrame] = {"cage" -> True, "latticeTone" -> {1, 1}, "frameTone" -> {1, 1}, "frameOpacity" -> 1, "rodColors" -> Automatic, "trackColors" -> Automatic};
-flRodFrame[g_Association, n_Integer, tilt : (_?NumericQ) : 0, phase : (_?NumericQ) : 0, OptionsPattern[]] := Module[{s = flRodEndSizes, H = flFrameSize[g, n]["ball"], cyl = flFrameCylinders[g, n], rodCols, trackCols},
+flRodFrame[g_Association, n_Integer, tilt : (_?NumericQ) : 0, phase : (_?NumericQ) : 0, OptionsPattern[]] := Module[{s = flRodEndSizes, H = flFrameSize[g, n]["ball"], cyl = flFrameCylinders[g, n], rods = flFrameRods[g, n, tilt, phase], rodCols, trackCols, tone},
   rodCols = Replace[OptionValue["rodColors"], Automatic :> flRodColors]; trackCols = Replace[OptionValue["trackColors"], Automatic :> flTrackColors];
-  {EdgeForm[], ({rodCols[[#[[1]]]], Cylinder[{#[[2]], #[[3]]}, s["rod"]], Sphere[{#[[2]], #[[3]]}, s["ball"]]} & /@ flFrameRods[g, n, tilt, phase]) /. c_RGBColor :> flTone[c, OptionValue["latticeTone"]],
+  tone[c_] := flTone[c, OptionValue["frameTone"]];
+  {EdgeForm[], Table[With[{ends = Select[rods, First[#] == f &][[All, 2 ;; 3]]}, {flTone[rodCols[[f]], OptionValue["latticeTone"]], Cylinder[ends, s["rod"]], Sphere[Flatten[ends, 1], s["ball"]]}], {f, 3}],
    (* never quite opaque: in a scene with nothing transparent the renderer's coarser depth test lets the balls show through the walls *)
-   {Opacity[Min[OptionValue["frameOpacity"], 0.999]], {trackCols[[#["axis"]]], flSlottedCylinder[#], flTrackEnd[#, H, 1], flTrackEnd[#, H, -1]} & /@ cyl["tracks"],
-     If[OptionValue["cage"], {flCageColor, flSlottedCylinder /@ cyl["cage"], Sphere[H Tuples[{1, -1}, 3], s["corner"]]}, {}]} /. c_RGBColor :> flTone[c, OptionValue["frameTone"]]}];
+   {Opacity[Min[OptionValue["frameOpacity"], 0.999]],
+     Table[With[{set = Select[cyl["tracks"], #["axis"] == d &]}, {tone[trackCols[[d]]], flSlottedCylinders[set], flTrackEnds[set, H]}], {d, 3}],
+     If[OptionValue["cage"], {tone[flCageColor], flSlottedCylinders[cyl["cage"]], Sphere[N[H] Tuples[{1, -1}, 3], s["corner"]]}, {}]}}];
 (* a ball at p on a rod or stem that leaves towards "away", in the cylinder cyl, cut open at the ball; the rest is drawn only as far as the box *)
 flBallDetail[cyl_, p_, away_, {ballColor_, tubeColor_}, w_, cut_, size_] := Module[{s = flRodEndSizes, k = cyl["scale"], e = N@IdentityMatrix[3], i = cyl["axis"], c, out = cyl["slots"][[1]]},
   c = (p - cyl["centre"])[[i]];

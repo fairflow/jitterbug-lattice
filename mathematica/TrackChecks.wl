@@ -68,11 +68,36 @@ Do[Module[{g = flCubicGeometry[u], H, cyl, edges, users}, H = flFrameSize[g, n][
 (* colours: flTone leaves a colour alone at {1, 1}, and agrees with the page's values elsewhere; every track has the colour of its axis *)
 check["flTone {1, 1}", Max[Abs[(List @@ flTone[#, {1, 1}]) - N[List @@ #]] & /@ Join[flRodColors, flTrackColors, {flCageColor, flWarm}]], 0., 10^-9];
 check["flTone against the page: greys", Round[255 (List @@@ {flTone[flTrackColors[[1]], {1.5, 0}], flTone[flWarm, {1, 0}], flTone[flCageColor, {1.5, 0}]})], {{219, 219, 219}, {130, 130, 130}, {212, 212, 212}}, 1];
-Module[{groups, axisOf, along},
+Module[{groups, axisOf, along, stems, walls},
   axisOf[c_] := FirstPosition[flTrackColors, t_ /; Max[Abs[N[List @@ t - List @@ c]]] < 10^-6, {0}, {1}, Heads -> False][[1]];  (* 0 for the cage *)
-  along[b_] := First@Ordering[Abs[Subtract @@ First@Cases[b, Cylinder[p_, _] :> p, Infinity]], -1];                           (* the direction of a track's stem *)
-  groups = Cases[flRodFrame[flCubicGeometry[0.25], 2], {c_RGBColor, b__} /; ! FreeQ[{b}, Polygon] && ! FreeQ[{b}, Cylinder] :> {axisOf[c], along[{b}]}, Infinity];
-  check["the 15 tracks have the colour of the axis they lie along", Sort[groups], Sort@Flatten[ConstantArray[{#, #}, 5] & /@ {1, 2, 3}, 1]]];
+  along[{p_, q_}] := First@Ordering[Abs[q - p], -1];
+  (* a set of tracks is drawn as one mesh with its discs and stems; the stems are the thinnest cylinders, two to a track, and the long edges of the walls run the same way *)
+  stems[b_] := First[First@MinimalBy[Cases[b, _Cylinder, Infinity], Last]];
+  walls[b_] := Union@Flatten[Cases[b, GraphicsComplex[p_, Polygon[q_], ___] :> (along[p[[#]]] & /@ q[[All, {2, 3}]])[[;; 10]], Infinity]];
+  groups = Cases[flRodFrame[flCubicGeometry[0.25], 2], {c_RGBColor, b__} /; ! FreeQ[{b}, Polygon] && ! FreeQ[{b}, Cylinder] :> {axisOf[c], along /@ stems[{b}], walls[{b}]}, Infinity];
+  check["the 15 tracks have the colour of the axis they lie along", Sort@Flatten[Table[{g[[1]], d}, {g, groups}, {d, Sort[g[[2]]][[;; ;; 2]]}], 1], Sort@Flatten[ConstantArray[{#, #}, 5] & /@ {1, 2, 3}, 1]];
+  check["and so have their walls", Sort[groups[[All, {1, 3}]]], {{1, {1}}, {2, {2}}, {3, {3}}}]];
+
+(* the mesh of a slotted cylinder against a facet-by-facet construction: the same facets, each vertex with its normal, for a cage edge with no slot, one and two;
+   and the end faces and slot sides are ordered the way their normals point *)
+reference[cyl_] := Module[{s = flRodEndSizes, k = cyl["scale"], i = cyl["axis"], h = cyl["half"], e = N@IdentityMatrix[3], at, d, q, r0, r1, half, free, w},
+  r0 = k s["bore"]; r1 = k (s["bore"] + s["wall"]); half = s["slot"]/2;
+  d[v_] := Cos[v] e[[Mod[i + 1, 3, 1]]] + Sin[v] e[[Mod[i + 2, 3, 1]]]; q[v_] := d[v + Pi/2]; at[r_, v_, l_] := cyl["centre"] + r d[v] + l e[[i]];
+  free = Sort[Mod[ArcTan @@ (#[[{Mod[i + 1, 3, 1], Mod[i + 2, 3, 1]}]]), 2. Pi] & /@ cyl["slots"]];
+  free = Switch[Length[free], 0, {{0, 2. Pi}}, 1, {{free[[1]] + half, free[[1]] + 2 Pi - half}}, 2, {{free[[1]] + half, free[[2]] - half}, {free[[2]] + half, free[[1]] + 2 Pi - half}}];
+  Flatten[Table[w = Subdivide[f[[1]], f[[2]], Ceiling[(f[[2]] - f[[1]])/(Pi/20)]];
+    Join[Flatten[Table[{Table[{at[r1, v, l], d[v]}, {v, p}, {l, {-h, h}}], Table[{at[r0, v, l], -d[v]}, {v, p}, {l, {-h, h}}],
+         Table[{at[r, v, -h], -e[[i]]}, {v, p}, {r, {r0, r1}}], Table[{at[r, v, h], e[[i]]}, {v, p}, {r, {r0, r1}}]}, {p, Partition[w, 2, 1]}], 1],
+      If[cyl["slots"] === {}, {}, {Table[{at[r, f[[1]], l], -q[f[[1]]]}, {r, {r0, r1}}, {l, {-h, h}}], Table[{at[r, f[[2]], l], q[f[[2]]]}, {r, {r0, r1}}, {l, {-h, h}}]}]], {f, free}], 1]];
+Do[Module[{cyl = SelectFirst[flFrameCylinders[flCubicGeometry[0.2], 2]["cage"], Length[#["slots"]] == slots &], mesh, facets, sorted, flat},
+   sorted[l_] := Sort[Sort /@ (Round[l, 10.^-7] + 0.)];
+   mesh = First@Cases[{flSlottedCylinder[cyl]}, GraphicsComplex[p_, Polygon[q_], VertexNormals -> m_] :> {p, m, q}, Infinity];
+   facets = Table[{mesh[[1, v]], mesh[[2, v]]}, {f, mesh[[3]]}, {v, f}];
+   flat = Select[facets, Norm[#[[1, 2]] - #[[2, 2]]] + Norm[#[[2, 2]] - #[[3, 2]]] < 10^-9 &];
+   check[Row[{"cylinder with ", slots, " slots: facets agree with the reference; flat facets, all facing along their normals"}],
+    {With[{r = sorted[Flatten[#, 1] & /@ reference[cyl]], m = sorted[facets]}, Dimensions[r] === Dimensions[m] && Max[Abs[r - m]] < 10^-6],
+     Length[flat], AllTrue[flat, Cross[#[[2, 1]] - #[[1, 1]], #[[3, 1]] - #[[2, 1]]] . #[[1, 2]] > 0 &]},
+    {True, 2 {40, 35, 30}[[slots + 1]] + 2 slots, True}]], {slots, 0, 2}];
 
 (* rod tilt from bead play, for no tracks, one end, perpendicular, parallel, crossed *)
 tilts = <|{2, 0.1} -> {1.4622, 1.1394, 0.6519, 1.0206, 0.4527}, {2, 0.199} -> {0.8075, 0.6933, 0.4799, 0.5636, 0.3039}, {2, 0.4} -> {0.9440, 0.5281, 0.4035, 0.3928, 0.2577},
