@@ -555,10 +555,10 @@ flModeLabel[an_Association, k_Integer, follow_: None] := Module[{md = an["modes"
 
 (* ::Input::Initialization:: *)
 (* radii of the rod's ball, the rod and the bore; wall; angle cut out; the cage is "big" times larger; radius of the cage's corners *)
-flRodEndSizes = <|"ball" -> 0.14, "rod" -> 0.035, "bore" -> 0.15, "wall" -> 0.035, "slot" -> Pi/4, "big" -> 1.6, "corner" -> 0.42|>;
+flRodEndSizes = <|"ball" -> 0.09, "rod" -> 0.024, "bore" -> 0.097, "wall" -> 0.02, "slot" -> Pi/4, "big" -> 1.5, "corner" -> 0.26|>;
 flRodEndPlay := flRodEndSizes["bore"] - flRodEndSizes["ball"];
 flFrameSize[g_Association, n_Integer] := With[{reach = If[KeyExistsQ[g, "t"], flTrackReach[n], n Sqrt[6.]], s = flRodEndSizes, play = flRodEndPlay},  (* a cell side is at most 4, or 2 Sqrt[6] when the families slide separately *)
-  With[{ball = reach + 1.05}, <|"ball" -> ball, "tube" -> ball - s["big"] (s["bore"] + s["wall"]) - 0.06, "swing" -> Min[0.5, Sqrt[4 ball play - 2 play^2]]|>]];
+  With[{ball = reach + 0.85}, <|"ball" -> ball, "tube" -> ball - s["big"] (s["bore"] + s["wall"]) - 0.04, "swing" -> Min[0.5, Sqrt[4 ball play - 2 play^2]]|>]];
 flFrameRock[g_Association, n_Integer] := With[{ball = flFrameSize[g, n]["ball"]}, ArcCos[1 - flRodEndPlay/ball]];  (* ball (1 - Cos[angle]) == play at each end *)
 flFrameRods[g_Association, n_Integer, tilt_: 0, phase_: 0] := Module[{a = g["a"], ball = flFrameSize[g, n]["ball"], k = -1, b, c, y, z, db, dc, half},
   Flatten[Table[b = Mod[f + 1, 3, 1]; c = Mod[f + 2, 3, 1]; y = (m - (n - 1)/2) a[[b]]; z = (h - n/2) a[[c]]; k++;
@@ -574,7 +574,7 @@ flFrameCylinders[g_Association, n_Integer] := Module[{a = g["a"], size = flFrame
     {f, 3}, {end, {1, -1}}];
   (* along the edge at s on the next axis p and t on the one after, q, slide the + tracks of family p if s is +, and the - tracks of family q if t is - *)
   cage = Flatten@Table[With[{p = e[[Mod[d + 1, 3, 1]]], q = e[[Mod[d + 2, 3, 1]]]},
-     <|"centre" -> H (s p + t q), "axis" -> d, "half" -> H - 0.3, "slots" -> Join[If[s > 0, {-t q}, {}], If[t < 0, {-s p}, {}]], "scale" -> flRodEndSizes["big"]|>], {d, 3}, {s, {1, -1}}, {t, {1, -1}}];
+     <|"centre" -> H (s p + t q), "axis" -> d, "half" -> H - 0.19, "slots" -> Join[If[s > 0, {-t q}, {}], If[t < 0, {-s p}, {}]], "scale" -> flRodEndSizes["big"]|>], {d, 3}, {s, {1, -1}}, {t, {1, -1}}];
   <|"tracks" -> tracks, "cage" -> cage|>];
 (* the walls of slotted cylinders as one mesh. flCylinderSection is the part all cylinders with the same axis, slots and scale share,
    kept once made: "cross", the vertices' positions across the axis; "far", 0 at the lower end and 1 at the upper; "normals"; and
@@ -605,7 +605,7 @@ flSlottedCylinders[cyls_List] := flMeshGraphics[flCylinderMesh[#, #["half"] {-1,
 (* what tracks of equal length carry at their ends: discs closing the cylinders, stems, and the balls that run in the cage *)
 flTrackEnds[cyls_List, H_] := Module[{s = flRodEndSizes, h = First[cyls]["half"], at},
   at[l_] := Flatten[Table[c["centre"] + side l N@UnitVector[3, c["axis"]], {c, cyls}, {side, {1, -1}}], 1];
-  {Cylinder[Transpose[{at[h], at[h + 0.03]}], s["bore"] + s["wall"]], Cylinder[Transpose[{at[h], at[H]}], s["big"] s["rod"]], Sphere[at[H], s["big"] s["ball"]]}];
+  {Cylinder[Transpose[{at[h], at[h + 0.02]}], s["bore"] + s["wall"]], Cylinder[Transpose[{at[h], at[H]}], s["big"] s["rod"]], Sphere[at[H], s["big"] s["ball"]]}];
 Options[flRodFrame] = {"cage" -> True, "latticeTone" -> {1, 1}, "frameTone" -> {1, 1}, "frameOpacity" -> 1, "rodColors" -> Automatic, "trackColors" -> Automatic};
 flRodFrame[g_Association, n_Integer, tilt : (_?NumericQ) : 0, phase : (_?NumericQ) : 0, OptionsPattern[]] := Module[{s = flRodEndSizes, H = flFrameSize[g, n]["ball"], cyl = flFrameCylinders[g, n], rods = flFrameRods[g, n, tilt, phase], rodCols, trackCols, tone},
   rodCols = Replace[OptionValue["rodColors"], Automatic :> flRodColors]; trackCols = Replace[OptionValue["trackColors"], Automatic :> flTrackColors];
@@ -622,13 +622,13 @@ flBallDetail[cyl_, p_, away_, {ballColor_, tubeColor_}, w_, cut_, size_] := Modu
     {tubeColor, flSlottedCylinder[cyl, {Max[-cyl["half"], c - w], If[TrueQ[cut], c, Min[cyl["half"], c + w]]}]}},
    PlotRange -> Transpose[{p - 1.02 w, p + 1.02 w}], PlotRangePadding -> None, Boxed -> False, Lighting -> "Neutral",
    ViewPoint -> 3 (e[[i]] + 0.45 Cross[out, e[[i]]] + 0.25 out), ImageSize -> size]];
-Options[flRodEndDetail] = {"width" -> 0.6, "tilt" -> 0, "phase" -> 0, "cut" -> True, ImageSize -> 360};
+Options[flRodEndDetail] = {"width" -> 0.3, "tilt" -> 0, "phase" -> 0, "cut" -> True, ImageSize -> 360};
 flRodEndDetail[g_Association, n_Integer, k_Integer: 1, end : (1 | -1) : 1, OptionsPattern[]] := Module[
   {rod = flFrameRods[g, n, flFrameSize[g, n]["swing"] OptionValue["tilt"], OptionValue["phase"]][[k]], p, q, cyl},
   {p, q} = If[end > 0, rod[[{2, 3}]], rod[[{3, 2}]]];
   cyl = First@MinimalBy[Select[flFrameCylinders[g, n]["tracks"], #["family"] == rod[[1]] && #["end"] == end &], Norm[Delete[p - #["centre"], {{#["axis"]}}]] &];
   flBallDetail[cyl, p, q - p, {flRodColors[[rod[[1]]]], flTrackColors[[cyl["axis"]]]}, OptionValue["width"], OptionValue["cut"], OptionValue[ImageSize]]];
-Options[flTrackEndDetail] = {"width" -> 0.96, "cut" -> True, ImageSize -> 360};
+Options[flTrackEndDetail] = {"width" -> 0.45, "cut" -> True, ImageSize -> 360};
 flTrackEndDetail[g_Association, n_Integer, k_Integer: 1, side : (1 | -1) : 1, OptionsPattern[]] := Module[{cyls = flFrameCylinders[g, n], track, e, p, edge},
   track = cyls["tracks"][[k]]; e = UnitVector[3, track["axis"]]; p = track["centre"] + side flFrameSize[g, n]["ball"] e;
   edge = First@MinimalBy[cyls["cage"], Norm[Delete[p - #["centre"], {{#["axis"]}}]] &];
