@@ -636,7 +636,59 @@ flTrackEndDetail[g_Association, n_Integer, k_Integer: 1, side : (1 | -1) : 1, Op
 
 
 (* ::Subsection:: *)
-(*4.6 The explorers*)
+(*4.6 Driving the lattice by its rods*)
+
+
+(* ::Text:: *)
+(*Make every vertex a bead that can only slide along its rod, and move the rods sideways (never along themselves) in three orthogonal sets. The rod positions are fixed by the three cell sides: z-rods at (m a1, (h + 1/2) a2), x-rods at (m a2, (h + 1/2) a3) in (y, z), y-rods at ((h + 1/2) a1, m a3) in (x, z). Moving the rods apart along x sets a1, and so on: three inputs. The rod-end tracks of section 3.4 allow these motions. With the rods held, the edge equations flGeneralEdges[a, p] == {6, 6, 6} are three equations in the three bead offsets p, with Jacobian determinant 72 Cos[t] - 24 Sqrt[3] Sin[t] along the cubic motion. That is nonzero except at t = Pi/3, so the rods fix the beads, and blocks of 1, 2 and 3 cells with beads on held rods have no mechanism at u = 0.15 or 0.35 and exactly one at u = 1/4.*)
+
+
+(* ::Text:: *)
+(*At every setting of the rods we sampled the edge equations have two real solutions or none (none once the cubic spacing leaves [2 Sqrt[3], 4]): one on the octahedral side (det > 0) and one on the cuboctahedral side (det < 0). Near the limits of the spacings one of the two can have a bead slightly outside 0 <= u <= 1/2, past its neighbour or past the face centre, and flRodSolutions, which keeps only offsets in that range, then gives a single configuration. On the cubic diagonal they are each other's co-lattice, u and 1/2 - u, since the edge length is the same at u and 1/2 - u (section 2.1). They meet where det = 0: the dead point, at the truncated-octahedral phase on the cubic diagonal. det changes sign between the two sides, so every path of identical-cell lattices from one side to the other passes through a dead point (det = 0). Rods alone cannot carry the lattice through; inertia, a spring that biases the beads, or a push on the beads can.*)
+
+
+(* ::Text:: *)
+(*Power. An ideal, frictionless mechanism transmits power without loss: rod force times rod speed equals bead force times bead speed. What grows near the dead point is the transmission ratio flRodTransmission[g], the largest bead speed per unit rod speed. By virtual work it is also the rod force needed per unit force resisting the beads (friction, gravity, inertia). On the cubic path it is |(Sqrt[3] Cos[t] + Sin[t])/(2 (Sqrt[3] Cos[t] - Sin[t]))|: 1 at the octahedral end, 5.2 at 5 degrees from the dead point, 25 at 1 degree, 250 at 0.1 degree, unbounded at the dead point. So the drive needs ever larger force at ever smaller speed there; the power is whatever the losses and loads take. In the other direction the lattice is a toggle: near the dead point a large load on the rods is held by small forces on the beads.*)
+
+
+(* ::Input::Initialization:: *)
+flRodJacobians[g_Association] := Module[{x, y, z, b1, b2, b3},
+  <|"Jp" -> (D[flGeneralEdges[g["a"], {x, y, z}], {{x, y, z}}] /. Thread[{x, y, z} -> g["p"]]),
+    "Ja" -> (D[flGeneralEdges[{b1, b2, b3}, g["p"]], {{b1, b2, b3}}] /. Thread[{b1, b2, b3} -> g["a"]])|>];
+flRodDeterminant[g_Association] := Quiet[Det[flRodJacobians[g]["Jp"]], Det::luc];  (* singular at the dead point, as it should be *)
+flRodTransmission[g_Association] := With[{J = flRodJacobians[g]},
+  If[Abs[flRodDeterminant[g]] < 10^-12, Infinity, Max@SingularValueList[-Inverse[J["Jp"]] . J["Ja"]]]];
+flRodSolutions[a : {_?NumericQ, _?NumericQ, _?NumericQ}] := Module[{x, y, z, ps},
+  ps = Select[{x, y, z} /. NSolve[flGeneralEdges[N@a, {x, y, z}] == {6, 6, 6}, {x, y, z}, Reals], AllTrue[#/a, -10^-9 <= # <= 0.5 + 10^-9 &] &];
+  SortBy[<|"a" -> N@a, "p" -> #, "det" -> flRodDeterminant[<|"a" -> N@a, "p" -> #|>],
+       "side" -> If[flRodDeterminant[<|"a" -> N@a, "p" -> #|>] >= 0, "octahedral side", "cuboctahedral side"]|> & /@ ps, -#["det"] &]];
+flRodTransmissionPlot[] := Plot[Abs[(Sqrt[3] Cos[t] + Sin[t])/(2 (Sqrt[3] Cos[t] - Sin[t]))], {t, Pi/6, Pi/2},
+  PlotRange -> {0, 30}, Exclusions -> {Pi/3}, GridLines -> {{Pi/3}, None}, Frame -> True,
+  FrameLabel -> {"phase t (dead point at \[Pi]/3)", "bead speed per unit rod speed"}, ImageSize -> 420];
+flRodExplorer[] := Manipulate[
+  With[{a = If[cubic, {ac, ac, ac}, {a1, a2, a3}]},
+   With[{sol = flRodSolutions[a]},
+    If[sol === {},
+     Style["No bead configuration with rigid triangles for these rod spacings.", 14, Red],
+     With[{c = If[Length[sol] == 1, First[sol], If[side === "octahedral side", First[sol], Last[sol]]]},
+      flScene[KeyTake[c, {"a", "p"}], "n" -> n, "trueSize" -> True, "spokes" -> spokes, "tracks" -> tracks,
+       "label" -> Column[{Row[{"rod spacings a = ", NumberForm[c["a"], {4, 3}], "   bead offsets u = ", NumberForm[c["p"]/c["a"], {4, 3}]}],
+          Row[{c["side"], "   det \[PartialD]E/\[PartialD]p = ", NumberForm[c["det"], 3], "   bead speed per unit rod speed ",
+            With[{tr = flRodTransmission[KeyTake[c, {"a", "p"}]]}, If[tr === Infinity, "\[Infinity]", NumberForm[tr, 3]]],
+            If[Abs[c["det"]] < 1, Style["   near the dead point", Red], ""]}]}, BaseStyle -> {FontFamily -> "Menlo", 11}]]]]]],
+  {{cubic, True, "move the three sets together"}, {False, True}},
+  {{ac, 3.7, "rod spacing a"}, 2 Sqrt[3.] + 10^-6, 4., Appearance -> "Labeled"},
+  {{a1, 3.6, "spacing along x"}, 3.2, 4.4, Appearance -> "Labeled"},
+  {{a2, 3.9, "spacing along y"}, 3.2, 4.4, Appearance -> "Labeled"},
+  {{a3, 3.8, "spacing along z"}, 3.2, 4.4, Appearance -> "Labeled"},
+  {{side, "octahedral side", "beads on the"}, {"octahedral side", "cuboctahedral side"}},
+  {{n, 2, "cells / side"}, {1, 2, 3}},
+  {{spokes, True, "spin markers"}, {False, True}}, {{tracks, False, "rod-end tracks"}, {False, True}},
+  ControlPlacement -> Left, SaveDefinitions -> True];
+
+
+(* ::Subsection:: *)
+(*4.7 The explorers*)
 
 
 (* ::Text:: *)
